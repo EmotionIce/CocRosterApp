@@ -3104,6 +3104,39 @@ test("Admin roster V2 reads one exact immutable generation in two batches and re
   );
 });
 
+test("Admin exact roster reads keep stored metrics across age cutoffs until the next write", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  backend.PropertiesService.getScriptProperties().setProperty("ADMIN_PW", "secret");
+  const versionId = "version-aged-metrics";
+  const source = buildValidRosterData();
+  source.lastUpdatedAt = "2026-07-16T00:00:00.000Z";
+  source.playerMetrics.byTag["#AGED"] = {
+    identity: { tag: "#AGED" },
+    latestSnapshot: { tag: "#AGED", trophies: 4000, capturedAt: "2026-01-04T00:00:00.000Z" },
+  };
+  source.playerMetrics.byTag["#HISTORY"] = {
+    identity: { tag: "#HISTORY" },
+    trophyHistoryDaily: [{ dayKey: "2026-07-15", trophies: 4500 }],
+  };
+  const written = backend.writeActiveRosterVersionShards_(versionId, source, { publish: true });
+  const metrics = backend.validateRosterData_(source).playerMetrics;
+  const lastUpdatedAt = "2026-11-28T00:00:00.000Z";
+  metrics.updatedAt = lastUpdatedAt;
+  const manifest = { ...written.manifest, source: "auto-refresh", lastUpdatedAt, publishedAt: lastUpdatedAt };
+  const basePath = `activeVersions/${versionId}`;
+  backend.firebaseRequestJson_(basePath + "/manifest", "PUT", backend.encodeFirebaseObjectKeysRecursive_(manifest));
+  backend.firebaseRequestJson_(basePath + "/playerMetrics", "PUT", backend.encodeFirebaseObjectKeysRecursive_(metrics));
+
+  const snapshot = backend.getAdminRosterSnapshotV2("secret", versionId);
+  assert.equal(manifest.playerMetricEntryCount, 3);
+  assert.equal(snapshot.rosterData.playerMetrics.byTag["#AGED"].latestSnapshot.trophies, 4000);
+  assert.equal(snapshot.rosterData.playerMetrics.byTag["#HISTORY"].trophyHistoryDaily[0].trophies, 4500);
+
+  const next = backend.writeActiveRosterVersionShards_("version-next", snapshot.rosterData);
+  assert.equal(next.manifest.playerMetricEntryCount, 1);
+  assert.deepEqual(Object.keys(next.rosterData.playerMetrics.byTag), ["#PLAYER"]);
+});
+
 test("Admin exact roster reader rejects malformed immutable manifest and shard contracts", async (t) => {
   const cases = [
     {
@@ -3171,6 +3204,14 @@ test("Admin exact roster reader rejects malformed immutable manifest and shard c
       name: "missing metrics count",
       mutate: ({ manifest }) => { delete manifest.playerMetricEntryCount; },
       pattern: /playerMetrics entry count does not match its manifest/,
+    },
+    {
+      name: "metrics entry without any evidence",
+      mutate: ({ manifest, playerMetrics }) => {
+        playerMetrics.byTag["#EMPTY"] = { identity: { tag: "#EMPTY" } };
+        manifest.playerMetricEntryCount++;
+      },
+      pattern: /canonical playerMetrics content does not match its manifest/,
     },
     {
       name: "performance schema mismatch",

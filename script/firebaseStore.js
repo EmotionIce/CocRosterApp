@@ -1431,7 +1431,9 @@ function readActiveRosterSnapshotFromVersionBatchedExact_(versionIdRaw, encodedM
 	}
 	if (manifest.lastUpdatedAt) payload.lastUpdatedAt = String(manifest.lastUpdatedAt || "");
 	if (manifest.publicConfig && typeof manifest.publicConfig === "object") payload.publicConfig = manifest.publicConfig;
-	const rosterData = validateRosterData_(payload);
+	// The manifest counts stored entries. Auto-refresh can copy them across an
+	// age cutoff, and the next roster write applies retention to the new version.
+	const rosterData = validateRosterData_(payload, { preserveAgedPlayerMetrics: true });
 	if (Number(rosterData.schemaVersion) !== supportedEditingRosterSchemaVersion) {
 		throw new Error("Active version canonical roster schema is unsupported for admin editing.");
 	}

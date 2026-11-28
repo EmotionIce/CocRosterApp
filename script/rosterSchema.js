@@ -475,7 +475,7 @@ function countRosterPayload_(rosterData) {
 }
 
 // Validate roster data.
-function validateRosterData_(data) {
+function validateRosterData_(data, optionsRaw) {
 	if (!data || typeof data !== "object") throw new Error("Invalid roster data: expected an object.");
 	assertNoForbiddenRootMetricLocations_(data);
 	assertCanonicalPlayerMetricsStore_(data.playerMetrics, "playerMetrics");
@@ -675,7 +675,7 @@ function validateRosterData_(data) {
 		normalizedRosterOrder.push(rosterId);
 	}
 	out.rosterOrder = normalizedRosterOrder;
-	out.playerMetrics = sanitizePlayerMetricsStore_(data.playerMetrics, out.lastUpdatedAt || new Date().toISOString());
+	out.playerMetrics = sanitizePlayerMetricsStore_(data.playerMetrics, out.lastUpdatedAt || new Date().toISOString(), optionsRaw);
 	assertCanonicalPlayerMetricsStore_(out.playerMetrics, "playerMetrics");
 
 	return out;

@@ -389,7 +389,7 @@ function areMetricsTrophyPointsEquivalent_(leftRaw, rightRaw) {
 }
 
 // Prune trophy history daily.
-function pruneTrophyHistoryDaily_(historyRaw, nowDateRaw) {
+function pruneTrophyHistoryDaily_(historyRaw, nowDateRaw, optionsRaw) {
 	const history = Array.isArray(historyRaw) ? historyRaw : [];
 	const nowDate = nowDateRaw instanceof Date ? nowDateRaw : new Date();
 	const byDayKey = {};
@@ -411,7 +411,7 @@ function pruneTrophyHistoryDaily_(historyRaw, nowDateRaw) {
 
 	const keys = Object.keys(byDayKey).sort();
 	const cutoffDate = new Date(nowDate.getTime() - (PLAYER_METRICS_TROPHY_HISTORY_MAX_DAYS - 1) * 24 * 60 * 60 * 1000);
-	const cutoffKey = getServerDateString_(cutoffDate);
+	const cutoffKey = optionsRaw && optionsRaw.preserveAgedPlayerMetrics === true ? "" : getServerDateString_(cutoffDate);
 	const pruned = [];
 	for (let i = 0; i < keys.length; i++) {
 		const dayKey = keys[i];
@@ -514,7 +514,7 @@ function hasPlayerMetricsDataEvidence_(entryRaw) {
 }
 
 // Sanitize player metrics entry.
-function sanitizePlayerMetricsEntry_(tagRaw, entryRaw, nowMsRaw, nowDateRaw) {
+function sanitizePlayerMetricsEntry_(tagRaw, entryRaw, nowMsRaw, nowDateRaw, optionsRaw) {
 	const entry = entryRaw && typeof entryRaw === "object" ? entryRaw : {};
 	const identity = entry.identity && typeof entry.identity === "object" ? entry.identity : {};
 	const tag = normalizeTag_(tagRaw || identity.tag || (entry.latestSnapshot && entry.latestSnapshot.tag));
@@ -540,7 +540,7 @@ function sanitizePlayerMetricsEntry_(tagRaw, entryRaw, nowMsRaw, nowDateRaw) {
 	const lastSeenClanTag = normalizeTag_(lastSeenRaw.clanTag || entry.lastClanTag || (latestSnapshot && latestSnapshot.clanTag));
 	if (lastSeenClanTag) lastSeen.clanTag = lastSeenClanTag;
 
-	const trophyHistoryDaily = pruneTrophyHistoryDaily_(entry.trophyHistoryDaily, nowDate);
+	const trophyHistoryDaily = pruneTrophyHistoryDaily_(entry.trophyHistoryDaily, nowDate, optionsRaw);
 	const donationCycles = pruneDonationCycles_(entry.donationCycles);
 	const sanitizedIdentity = sanitizePlayerMetricsIdentity_(identity, tag, nameCandidate);
 
@@ -559,17 +559,17 @@ function sanitizePlayerMetricsEntry_(tagRaw, entryRaw, nowMsRaw, nowDateRaw) {
 	const hasDiscordIdentity = hasCanonicalDiscordIdentity_(out.identity);
 	if (!hasAnyData && !hasDiscordIdentity) return null;
 
-	const retentionMs = PLAYER_METRICS_ENTRY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
-	const evidenceMs = getPlayerMetricsEntryEvidenceMs_(out);
-	if (!hasDiscordIdentity && evidenceMs > 0 && nowMs - evidenceMs > retentionMs) {
-		return null;
+	if (!hasDiscordIdentity && !(optionsRaw && optionsRaw.preserveAgedPlayerMetrics === true)) {
+		const retentionMs = PLAYER_METRICS_ENTRY_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+		const evidenceMs = getPlayerMetricsEntryEvidenceMs_(out);
+		if (evidenceMs > 0 && nowMs - evidenceMs > retentionMs) return null;
 	}
 
 	return out;
 }
 
 // Sanitize player metrics store.
-function sanitizePlayerMetricsStore_(storeRaw, nowIsoRaw) {
+function sanitizePlayerMetricsStore_(storeRaw, nowIsoRaw, optionsRaw) {
 	const store = storeRaw && typeof storeRaw === "object" ? storeRaw : {};
 	const nowMs = parseIsoToMs_(nowIsoRaw) || Date.now();
 	const nowDate = new Date(nowMs);
@@ -579,7 +579,7 @@ function sanitizePlayerMetricsStore_(storeRaw, nowIsoRaw) {
 	const tagKeys = Object.keys(byTagRaw);
 	for (let i = 0; i < tagKeys.length; i++) {
 		const key = tagKeys[i];
-		const sanitizedEntry = sanitizePlayerMetricsEntry_(key, byTagRaw[key], nowMs, nowDate);
+		const sanitizedEntry = sanitizePlayerMetricsEntry_(key, byTagRaw[key], nowMs, nowDate, optionsRaw);
 		if (!sanitizedEntry) continue;
 		const tag = sanitizeEntryTag_(sanitizedEntry);
 		if (!tag) continue;
