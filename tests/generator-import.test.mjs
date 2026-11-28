@@ -187,6 +187,130 @@ test("falls back to Discord display name when Username is blank or a placeholder
   assert.equal(placeholderParsed.accounts[0].discord, "Phuni");
 });
 
+const parseImportSheets = (generator, sheets) => generator.parseImportWorkbook({
+  SheetNames: Object.keys(sheets),
+  Sheets: sheets,
+}, (sheet, options) => {
+  assert.equal(options.raw, true);
+  return sheet;
+});
+
+const discordExportRow = (tag, id, overrides = {}) => ({
+  DisplayName: "Server nickname",
+  Username: "example.user",
+  ID: id,
+  Name: "Game account",
+  Tag: tag,
+  Verified: "No",
+  Clan: "",
+  "Clan Tag": "",
+  Role: "",
+  ...overrides,
+});
+
+test("recognizes Discord and clan workbooks by headers and keeps each valid Discord account", () => {
+  const generator = loadGenerator();
+  const id = "1234567890123456789";
+  const parsed = parseImportSheets(generator, {
+    Intro: [{ Notes: "Export summary" }],
+    "Discord Members": [
+      discordExportRow(" 2lucu ", id, { Verified: "Yes", "Clan Tag": "#LQGRJ" }),
+      discordExportRow("#28VYJ", id),
+      discordExportRow("#2LUCU", id),
+      discordExportRow("", id),
+      discordExportRow("#22QGR", Number(id)),
+      discordExportRow("#2VJX9", id),
+      discordExportRow("#2CCJJ", id),
+      discordExportRow("#2CCJJ", "2234567890123456789"),
+    ],
+  });
+
+  assert.equal(parsed.source, "discord");
+  assert.equal(parsed.sheetName, "Discord Members");
+  assert.equal(parsed.totalRows, 8);
+  assert.deepEqual(Array.from(parsed.accounts, (account) => account.tag), ["#2LUCU", "#28VYJ"]);
+  assert.ok(parsed.accounts.every((account) => account.discordId === id && account.discord === "example.user"));
+  assert.equal(parsed.accounts[0].verified, true);
+  assert.equal(parsed.accounts[1].verified, false);
+  assert.deepEqual(Array.from(parsed.ignoredRows, (row) => row.reason), ["no linked game account", "duplicate account link"]);
+  assert.deepEqual(Array.from(parsed.invalidRows, (row) => row.reason), ["missing or invalid Discord ID", "invalid player tag"]);
+  assert.equal(parsed.fileConflicts[0].tag, "#2CCJJ");
+  assert.deepEqual(Array.from(parsed.fileConflicts[0].rows, (row) => row.rowNumber), [8, 9]);
+
+  const clan = parseImportSheets(generator, { Members: [{ ...discordExportRow("#2LUCU", id), "Town-Hall": 18 }] });
+  assert.equal(clan.source, "clan");
+  assert.equal(clan.accounts[0].th, 18);
+});
+
+test("keeps several imported accounts linked to one Discord user in the publish model", () => {
+  const generator = loadGenerator();
+  const backend = loadBackend();
+  const id = "1234567890123456789";
+  const otherId = "2234567890123456789";
+  const tags = ["#2LUCU", "#28VYJ", "#22QGR", "#2CCJJ", "#8YRYR"];
+  const [main, missing, outside, savedConflict, legacyConflict] = tags;
+  const rosterData = {
+    rosters: [{
+      id: "turtle", title: "Turtle",
+      main: [{ tag: main, name: "Roster name", th: 18, slot: 1, notes: ["Keep"], discord: "old.name" }],
+      subs: [{ tag: savedConflict, name: "Saved link", th: 17, discord: "another.user" }],
+      missing: [{ tag: missing, name: "Missing player", th: 16, discord: "Example.User" }],
+    }],
+    playerMetrics: { schemaVersion: 1, byTag: {
+      [main]: {
+        identity: { tag: main, name: "Metric name", discordId: id, discordUsername: "old.name" },
+        latestSnapshot: { tag: main, trophies: 5000 },
+      },
+      [savedConflict]: { identity: { tag: savedConflict, discordId: otherId, discordUsername: "another.user" } },
+      [legacyConflict]: { identity: { tag: legacyConflict, discordUsername: "legacy.user" } },
+    } },
+  };
+  const parsed = parseImportSheets(generator, {
+    "Discord Members": tags.map((tag) => discordExportRow(tag, id)),
+  });
+  const comparison = generator.buildImportComparison({ ...parsed, rosterData });
+  assert.equal(comparison.summary.actionableTotal, 3);
+  assert.equal(comparison.summary.outsideRosterUpdates, 1);
+  assert.equal(comparison.summary.conflicts, 2);
+
+  const { rosterData: applied, applied: counts } = generator.applyImportComparison({ rosterData, comparison });
+  assert.equal(counts.updatedCount, 3);
+  assert.equal(counts.identityUpdateCount, 3);
+  const expectedRosters = structuredClone(rosterData.rosters);
+  expectedRosters[0].main[0].discord = "example.user";
+  expectedRosters[0].missing[0].discord = "example.user";
+  assert.equal(JSON.stringify(applied.rosters), JSON.stringify(expectedRosters));
+  assert.equal(applied.playerMetrics.byTag[main].latestSnapshot.trophies, 5000);
+  assert.equal(applied.playerMetrics.byTag[main].identity.name, "Metric name");
+  assert.equal(applied.playerMetrics.byTag[main].identity.discordUsername, "example.user");
+  assert.equal(applied.playerMetrics.byTag[savedConflict].identity.discordId, otherId);
+  assert.equal(applied.playerMetrics.byTag[legacyConflict].identity.discordUsername, "legacy.user");
+  assert.equal(rosterData.playerMetrics.byTag[main].identity.discordUsername, "old.name");
+
+  const validated = backend.validateRosterData_(applied);
+  const index = backend.buildActiveVersionLinkedAccountTagIndex_("discord-import-test", validated.playerMetrics);
+  assert.deepEqual(Object.keys(index.byDiscordId[id]).sort(), [main, missing, outside].sort());
+
+  const repeated = generator.buildImportComparison({ ...parsed, rosterData: applied });
+  assert.equal(repeated.summary.actionableTotal, 0);
+  assert.equal(repeated.summary.unchanged, 3);
+});
+
+test("keeps a newly saved Discord ownership link if an older comparison is applied", () => {
+  const generator = loadGenerator();
+  const tag = "#2LUCU";
+  const newOwnerId = "2234567890123456789";
+  const parsed = parseImportSheets(generator, { Members: [discordExportRow(tag, "1234567890123456789")] });
+  const rosterData = { rosters: [{ id: "turtle", subs: [{ tag, discord: "" }] }] };
+  const comparison = generator.buildImportComparison({ ...parsed, rosterData });
+  assert.equal(comparison.summary.actionableTotal, 1);
+  rosterData.playerMetrics = { byTag: { [tag]: { identity: { tag, discordId: newOwnerId } } } };
+
+  const result = generator.applyImportComparison({ rosterData, comparison });
+  assert.equal(result.applied.updatedCount, 0);
+  assert.equal(JSON.stringify(result.rosterData), JSON.stringify(rosterData));
+});
+
 test("updates existing war-out roster members while still excluding new war-out additions", () => {
   const generator = loadGenerator();
   const accounts = generator.parseXlsxRowsTolerant([

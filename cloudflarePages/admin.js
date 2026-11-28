@@ -44,6 +44,7 @@
     cwlLeagueSignupsAvailable: false,
     cwlLeagueSignupsError: "",
     importSession: null,
+    importLoadBusy: false,
     importCompareBusy: false,
     importApplyBusy: false,
     importLoadWarning: null,
@@ -6725,58 +6726,44 @@
     if (!file) throw new Error("No XLSX file selected.");
     const buf = await file.arrayBuffer();
     const wb = XLSX.read(buf, { type: "array" });
-    const sheetNames = Array.isArray(wb && wb.SheetNames) ? wb.SheetNames : [];
-    const sheetName = toStr(sheetNames[0]).trim();
-    if (!sheetName) throw new Error("Workbook has no sheet.");
-    const sheet = wb.Sheets[sheetName];
-    if (!sheet) throw new Error("Workbook sheet could not be read.");
-    const rows = XLSX.utils.sheet_to_json(sheet, { defval: "" });
+    const parsed = window.RosterGenerator.parseImportWorkbook(wb, XLSX.utils.sheet_to_json);
+    const session = {
+      ...parsed,
+      fileName: toStr(file.name).trim(),
+      totalRowsRead: parsed.totalRows,
+      filters: getDefaultImportFilters(),
+      mapping: state.importSession?.mapping || {},
+      comparison: null,
+      stale: false,
+      staleReason: "",
+    };
+    if (session.source === "discord") return session;
 
-    const parsed = window.RosterGenerator.parseXlsxRowsTolerant(rows);
     const importedClanValues = window.RosterGenerator.extractImportedClanValues(parsed.accounts);
     const suggestedMapping = window.RosterGenerator.suggestClanMappings({
       importedClanValues,
       rosterData: state.lastRosterData,
     });
-
-    const defaults = getDefaultImportFilters();
     const importedClanKeySet = {};
     for (const entry of importedClanValues) {
       const key = toStr(entry && entry.key).trim();
       if (key) importedClanKeySet[key] = true;
     }
-    defaults.allowedClanKeys = (defaults.allowedClanKeys || []).filter((key) => importedClanKeySet[key]);
+    session.filters.allowedClanKeys = session.filters.allowedClanKeys.filter((key) => importedClanKeySet[key]);
 
-    const previousMapping = state.importSession && state.importSession.mapping && typeof state.importSession.mapping === "object"
-      ? state.importSession.mapping
-      : {};
-    const mergedMapping = Object.assign({}, suggestedMapping, previousMapping);
-    const normalizedMapping = window.RosterGenerator.normalizeImportMapping(
-      mergedMapping,
+    session.importedClanValues = importedClanValues;
+    session.mapping = window.RosterGenerator.normalizeImportMapping(
+      Object.assign({}, suggestedMapping, session.mapping),
       importedClanValues,
       state.lastRosterData
     );
-
-    return {
-      fileName: toStr(file && file.name).trim(),
-      sheetName,
-      totalRowsRead: Number.isFinite(Number(parsed.totalRows)) ? Number(parsed.totalRows) : rows.length,
-      accounts: Array.isArray(parsed.accounts) ? parsed.accounts : [],
-      invalidRows: Array.isArray(parsed.invalidRows) ? parsed.invalidRows : [],
-      ignoredRows: Array.isArray(parsed.ignoredRows) ? parsed.ignoredRows : [],
-      importedClanValues,
-      mapping: normalizedMapping,
-      filters: defaults,
-      comparison: null,
-      stale: false,
-      staleReason: "",
-    };
+    return session;
   };
 
   // Handle align import mapping with preview.
   const alignImportMappingWithPreview = () => {
-    if (!state.importSession) return false;
     const session = state.importSession;
+    if (!session || session.source === "discord") return false;
     const importedClanValues = Array.isArray(session.importedClanValues) ? session.importedClanValues : [];
     const suggested = window.RosterGenerator.suggestClanMappings({
       importedClanValues,
@@ -6826,11 +6813,30 @@
     };
 
     const compare = session.comparison;
+    const isDiscord = session.source === "discord";
+    if (isDiscord) {
+      const users = new Set(session.accounts.map((account) => account.discordId));
+      const verified = session.accounts.filter((account) => account.verified).length;
+      const unlinked = session.ignoredRows.filter((row) => row.reason === "no linked game account").length;
+      const summary = compare && compare.summary;
+      addLine(session.accounts.length + " linked game accounts across " + users.size + " Discord users");
+      addLine(verified + " game accounts marked verified in the export");
+      addLine(unlinked + " rows without a linked game account");
+      addLine(session.invalidRows.length + " invalid rows");
+      addLine((summary ? summary.conflicts : session.fileConflicts.length) + " account conflicts to review");
+      if (summary) {
+        addLine(summary.unchanged + " account links already up to date");
+        addLine(summary.actionableTotal + " account updates ready to apply");
+        if (summary.outsideRosterUpdates) addLine(summary.outsideRosterUpdates + " of those accounts are outside current rosters");
+      }
+    }
     if (!compare || !compare.summary) {
-      addLine("Sheet used: " + (session.sheetName || "first sheet"));
-      addLine("Rows read: " + (Number.isFinite(Number(session.totalRowsRead)) ? Number(session.totalRowsRead) : 0));
-      addLine("Members found: " + (Array.isArray(session.accounts) ? session.accounts.length : 0));
-      addLine("Invalid rows: " + (Array.isArray(session.invalidRows) ? session.invalidRows.length : 0));
+      if (!isDiscord) {
+        addLine("Sheet used: " + (session.sheetName || "first sheet"));
+        addLine("Rows read: " + session.totalRowsRead);
+        addLine("Members found: " + session.accounts.length);
+        addLine("Invalid rows: " + session.invalidRows.length);
+      }
       addLine("Run Compare with rosters.");
       noDataEl.classList.add("hidden");
       debugDetails.classList.add("hidden");
@@ -6839,31 +6845,34 @@
     }
 
     const summary = compare.summary;
-    addLine("Sheet used: " + (summary.sheetName || session.sheetName || "first sheet"));
-    addLine("Rows read: " + (Number.isFinite(Number(summary.totalRowsRead)) ? Number(summary.totalRowsRead) : 0));
-    addLine("Members found: " + (Number.isFinite(Number(summary.normalizedMembersParsed)) ? Number(summary.normalizedMembersParsed) : 0));
-    addLine("Unchanged: " + (Number.isFinite(Number(summary.matchedUnchanged)) ? Number(summary.matchedUnchanged) : 0));
-    addLine("Updates: " + (Number.isFinite(Number(summary.matchedWithUpdates)) ? Number(summary.matchedWithUpdates) : 0));
-    addLine("New members: " + (Number.isFinite(Number(summary.newAddable)) ? Number(summary.newAddable) : 0));
-    addLine("Needs review: " + (Number.isFinite(Number(summary.reviewOnly)) ? Number(summary.reviewOnly) : 0));
-    addLine("Ignored new additions (war out): " + (Number.isFinite(Number(summary.ignoredWarOut)) ? Number(summary.ignoredWarOut) : 0));
-    addLine("Ignored (clan not allowed): " + (Number.isFinite(Number(summary.ignoredClanNotAllowed)) ? Number(summary.ignoredClanNotAllowed) : 0));
-    addLine("Ignored (missing Discord): " + (Number.isFinite(Number(summary.ignoredMissingDiscord)) ? Number(summary.ignoredMissingDiscord) : 0));
-    addLine("Missing Discord in import: " + (Number.isFinite(Number(summary.matchedWithoutImportedDiscord)) ? Number(summary.matchedWithoutImportedDiscord) : 0));
-    addLine("Missing Discord in both import and rosters: " + (Number.isFinite(Number(summary.matchedWithoutAnyDiscord)) ? Number(summary.matchedWithoutAnyDiscord) : 0));
-    addLine("Imported Discord IDs: " + (Number.isFinite(Number(summary.importedDiscordIdCount)) ? Number(summary.importedDiscordIdCount) : 0));
-    addLine("Missing Discord ID in import: " + (Number.isFinite(Number(summary.matchedWithoutImportedDiscordId)) ? Number(summary.matchedWithoutImportedDiscordId) : 0));
-    addLine("Missing Discord ID in playerMetrics: " + (Number.isFinite(Number(summary.matchedMissingPlayerMetricsDiscordId)) ? Number(summary.matchedMissingPlayerMetricsDiscordId) : 0));
-    addLine("Missing Discord ID in both import and playerMetrics: " + (Number.isFinite(Number(summary.matchedWithoutAnyDiscordId)) ? Number(summary.matchedWithoutAnyDiscordId) : 0));
-    addLine("Discord ID conflicts: " + (Number.isFinite(Number(summary.matchedDiscordIdConflicts)) ? Number(summary.matchedDiscordIdConflicts) : 0));
-    addLine("Invalid rows: " + (Number.isFinite(Number(summary.invalidRows)) ? Number(summary.invalidRows) : 0));
-    addLine("Ready to apply: " + (Number.isFinite(Number(summary.actionableTotal)) ? Number(summary.actionableTotal) : 0));
+    if (!isDiscord) {
+      addLine("Sheet used: " + (summary.sheetName || session.sheetName || "first sheet"));
+      addLine("Rows read: " + summary.totalRowsRead);
+      addLine("Members found: " + summary.normalizedMembersParsed);
+      addLine("Unchanged: " + summary.matchedUnchanged);
+      addLine("Updates: " + summary.matchedWithUpdates);
+      addLine("New members: " + summary.newAddable);
+      addLine("Needs review: " + summary.reviewOnly);
+      addLine("Ignored new additions (war out): " + summary.ignoredWarOut);
+      addLine("Ignored (clan not allowed): " + summary.ignoredClanNotAllowed);
+      addLine("Ignored (missing Discord): " + summary.ignoredMissingDiscord);
+      addLine("Missing Discord in import: " + summary.matchedWithoutImportedDiscord);
+      addLine("Missing Discord in both import and rosters: " + summary.matchedWithoutAnyDiscord);
+      addLine("Imported Discord IDs: " + summary.importedDiscordIdCount);
+      addLine("Missing Discord ID in import: " + summary.matchedWithoutImportedDiscordId);
+      addLine("Missing Discord ID in playerMetrics: " + summary.matchedMissingPlayerMetricsDiscordId);
+      addLine("Missing Discord ID in both import and playerMetrics: " + summary.matchedWithoutAnyDiscordId);
+      addLine("Discord ID conflicts: " + summary.matchedDiscordIdConflicts);
+      addLine("Invalid rows: " + summary.invalidRows);
+      addLine("Ready to apply: " + summary.actionableTotal);
+    }
 
     if (session.stale) {
       addLine("Status: stale - " + (session.staleReason || "Rosters changed. Re-run compare with rosters."));
     }
 
-    noDataEl.classList.toggle("hidden", !(summary && summary.noDataToAdd));
+    noDataEl.textContent = isDiscord ? "No updates to apply." : "No data to add.";
+    noDataEl.classList.toggle("hidden", !summary.noDataToAdd);
     debugDetails.classList.remove("hidden");
     debugPre.textContent = jsonPretty({
       summary,
@@ -7043,6 +7052,7 @@
 
   // Refresh import actions UI.
   const refreshImportActionsUi = () => {
+    const fileInput = $("#xlsxInput");
     const compareBtn = $("#compareImportBtn");
     const applyBtn = $("#applyImportBtn");
     const stalePill = $("#importStalePill");
@@ -7053,14 +7063,16 @@
     const actionableTotal = hasComparison && Number.isFinite(Number(session.comparison.summary.actionableTotal))
       ? Number(session.comparison.summary.actionableTotal)
       : 0;
+    const importBusy = state.importLoadBusy || state.importCompareBusy || state.importApplyBusy;
 
+    if (fileInput) fileInput.disabled = importBusy;
     if (compareBtn) {
-      compareBtn.disabled = !hasPreview || !hasParsed || state.importCompareBusy || state.importApplyBusy || state.bulkRefreshBusy;
+      compareBtn.disabled = !hasPreview || !hasParsed || importBusy || state.bulkRefreshBusy;
       compareBtn.textContent = state.importCompareBusy ? "Comparing..." : "Compare with rosters";
     }
 
     if (applyBtn) {
-      applyBtn.disabled = !hasComparison || session.stale || actionableTotal < 1 || state.importApplyBusy || state.importCompareBusy || state.bulkRefreshBusy;
+      applyBtn.disabled = !hasComparison || session.stale || actionableTotal < 1 || importBusy || state.bulkRefreshBusy;
       applyBtn.textContent = state.importApplyBusy ? "Applying..." : "Apply updates";
     }
 
@@ -7086,7 +7098,9 @@
     const ignoredCount = Array.isArray(session.ignoredRows) ? session.ignoredRows.length : 0;
     const fileName = toStr(session.fileName).trim();
     const filePrefix = fileName ? (fileName + " - ") : "";
-    meta.textContent = filePrefix + parsedCount + " members, " + invalidCount + " invalid, " + ignoredCount + " blank.";
+    meta.textContent = session.source === "discord"
+      ? filePrefix + "Discord users export"
+      : filePrefix + parsedCount + " members, " + invalidCount + " invalid, " + ignoredCount + " blank.";
   };
 
   // Render import UI.
@@ -7097,8 +7111,14 @@
     }
     renderImportLoadWarning();
     renderXlsxMeta();
-    renderAllowedClansFilter();
-    renderClanMappingTable();
+    const isDiscord = state.importSession && state.importSession.source === "discord";
+    for (const section of document.querySelectorAll("[data-clan-import]")) {
+      section.classList.toggle("hidden", !!isDiscord);
+    }
+    if (!isDiscord) {
+      renderAllowedClansFilter();
+      renderClanMappingTable();
+    }
     renderImportSummary();
     refreshImportActionsUi();
   };
@@ -7119,31 +7139,21 @@
     setImportActionStatus("Comparing import against rosters...", false);
     renderImportUi();
     try {
-      state.importSession.filters = window.RosterGenerator.normalizeImportFilters(readImportFiltersFromUi());
-      state.importSession.mapping = window.RosterGenerator.normalizeImportMapping(
-        state.importSession.mapping,
-        state.importSession.importedClanValues,
-        state.lastRosterData
-      );
+      const session = state.importSession;
+      const isDiscord = session.source === "discord";
+      if (!isDiscord) session.filters = window.RosterGenerator.normalizeImportFilters(readImportFiltersFromUi());
 
-      state.importSession.comparison = window.RosterGenerator.buildImportComparison({
+      session.comparison = window.RosterGenerator.buildImportComparison({
+        ...session,
         rosterData: state.lastRosterData,
-        accounts: state.importSession.accounts,
-        invalidRows: state.importSession.invalidRows,
-        ignoredRows: state.importSession.ignoredRows,
-        importedClanValues: state.importSession.importedClanValues,
-        mapping: state.importSession.mapping,
-        filters: state.importSession.filters,
-        sheetName: state.importSession.sheetName,
-        totalRowsRead: state.importSession.totalRowsRead,
       });
-      state.importSession.stale = false;
-      state.importSession.staleReason = "";
+      session.stale = false;
+      session.staleReason = "";
 
-      const summary = state.importSession.comparison && state.importSession.comparison.summary
-        ? state.importSession.comparison.summary
-        : null;
-      if (summary && summary.noDataToAdd) {
+      const summary = session.comparison.summary;
+      if (isDiscord) {
+        setImportActionStatus(summary.noDataToAdd ? "No updates to apply." : "Comparison complete. Review the account updates below.", false);
+      } else if (summary.noDataToAdd) {
         setImportActionStatus("No data to add.", false);
       } else {
         const actionable = summary && Number.isFinite(Number(summary.actionableTotal))
@@ -7188,6 +7198,7 @@
       throw new Error("No data to add.");
     }
 
+    const isDiscord = state.importSession.source === "discord";
     state.importApplyBusy = true;
     setImportActionStatus("Applying updates...", false);
     renderImportUi();
@@ -7200,23 +7211,32 @@
         throw new Error("Import apply returned invalid roster data.");
       }
 
-      state.lastRosterData = applied.rosterData;
-      normalizeRosterOrderInData_(state.lastRosterData);
-      reindexAllRosters();
-      reconcileAllActiveCwlPreparationAssignmentsLocal_();
-      normalizeAllRosterPublicLineupProjectionsLocal_();
-      clearSuggestionMarks_();
-      renderPreviewFromState();
-      markPreviewDirty_();
-
       const appliedSummary = applied.applied && typeof applied.applied === "object" ? applied.applied : {};
       const updatedCount = Number.isFinite(Number(appliedSummary.updatedCount)) ? Number(appliedSummary.updatedCount) : 0;
-      const addedCount = Number.isFinite(Number(appliedSummary.addedCount)) ? Number(appliedSummary.addedCount) : 0;
-      const identityUpdateCount = Number.isFinite(Number(appliedSummary.identityUpdateCount)) ? Number(appliedSummary.identityUpdateCount) : 0;
-      setImportActionStatus("Applied updates: " + updatedCount + " updated, " + addedCount + " added, " + identityUpdateCount + " Discord ID filled.", false);
+      if (isDiscord && updatedCount === 0) {
+        await runImportComparison();
+        return;
+      }
+
+      state.lastRosterData = applied.rosterData;
+      if (!isDiscord) {
+        normalizeRosterOrderInData_(state.lastRosterData);
+        reindexAllRosters();
+        reconcileAllActiveCwlPreparationAssignmentsLocal_();
+        normalizeAllRosterPublicLineupProjectionsLocal_();
+        clearSuggestionMarks_();
+        const addedCount = Number.isFinite(Number(appliedSummary.addedCount)) ? Number(appliedSummary.addedCount) : 0;
+        const identityUpdateCount = Number.isFinite(Number(appliedSummary.identityUpdateCount)) ? Number(appliedSummary.identityUpdateCount) : 0;
+        setImportActionStatus("Applied updates: " + updatedCount + " updated, " + addedCount + " added, " + identityUpdateCount + " Discord ID filled.", false);
+      }
+      renderPreviewFromState();
+      markPreviewDirty_();
       setStatus("Import updates applied.");
 
       await runImportComparison();
+      if (isDiscord) {
+        setImportActionStatus("Updated " + updatedCount + " Discord account links in the preview. Publish to save.", false);
+      }
     } finally {
       state.importApplyBusy = false;
       renderImportUi();
@@ -9043,7 +9063,7 @@
     const requireDiscordInput = $("#requireDiscord");
     // Handle import filter change.
     const handleImportFilterChange = () => {
-      if (!state.importSession) return;
+      if (!state.importSession || state.importSession.source === "discord") return;
       state.importSession.filters = window.RosterGenerator.normalizeImportFilters(readImportFiltersFromUi());
       invalidateImportComparison("Filters changed. Re-run compare with rosters.");
       renderImportUi();
@@ -9117,8 +9137,10 @@
     if (xlsxInput) {
       xlsxInput.onchange = async (e) => {
         const file = e && e.target && e.target.files ? e.target.files[0] : null;
-        if (!file) return;
+        if (!file || state.importLoadBusy || state.importCompareBusy || state.importApplyBusy) return;
         const failedFileName = toStr(file && file.name).trim();
+        state.importLoadBusy = true;
+        refreshImportActionsUi();
         try {
           setStatus("Reading XLSX...");
           const nextSession = await loadXlsxImportSession(file);
@@ -9129,9 +9151,9 @@
           if (requireDiscordInput) requireDiscordInput.checked = !!nextSession.filters.requireDiscord;
 
           renderImportUi();
-          const parsed = Array.isArray(nextSession.accounts) ? nextSession.accounts.length : 0;
+          const rowLabel = nextSession.source === "discord" ? " linked game account(s)" : " member row(s)";
           setImportActionStatus("Import loaded. Run compare with rosters.", false);
-          setStatus("Imported " + parsed + " member row(s) from sheet '" + (nextSession.sheetName || "first sheet") + "'.");
+          setStatus("Read " + nextSession.accounts.length + rowLabel + " from sheet '" + nextSession.sheetName + "'.");
         } catch (err) {
           setImportLoadFailureWarning(failedFileName, err);
           const keepActive = !!state.importSession;
@@ -9143,6 +9165,9 @@
             : "Load failed. No import session is active.", true);
           renderImportUi();
           alert("Failed to load XLSX: " + toErrorMessage(err));
+        } finally {
+          state.importLoadBusy = false;
+          refreshImportActionsUi();
         }
       };
     }

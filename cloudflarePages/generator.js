@@ -140,6 +140,8 @@
     "User ID",
     "UserId",
   ];
+  const PLAYER_TAG_COLUMNS = ["TAG", "Tag", "Player Tag"];
+  const TOWN_HALL_COLUMNS = ["Town-Hall", "Town Hall", "TownHall", "Townhall", "TH"];
 
   // Sanitize name candidate.
   const sanitizeNameCandidate = (raw) => {
@@ -226,8 +228,8 @@
       const rowNumber = i + 2;
 
       const nameRaw = pickFirstNonEmpty(row, ["NAME", "Name", "Player Name"]);
-      const tagRaw = pickFirstNonEmpty(row, ["TAG", "Tag", "Player Tag"]);
-      const thRaw = pickFirstNonEmpty(row, ["Town-Hall", "Town Hall", "TownHall", "Townhall", "TH"]);
+      const tagRaw = pickFirstNonEmpty(row, PLAYER_TAG_COLUMNS);
+      const thRaw = pickFirstNonEmpty(row, TOWN_HALL_COLUMNS);
       const clanRaw = pickFirstNonEmpty(row, ["CLAN", "Clan"]);
       const warPrefRaw = pickFirstNonEmpty(row, ["War Preference", "WarPref", "War preference"]);
       const discordRaw = pickPreferredDiscordValue(row);
@@ -303,6 +305,73 @@
       invalidRows,
       ignoredRows,
     };
+  };
+
+  const parseDiscordExportRows = (rows) => {
+    const rowsByTag = new Map();
+    const invalidRows = [];
+    const ignoredRows = [];
+    rows.forEach((row, index) => {
+      const rowNumber = Number.isInteger(row.__rowNum__) ? row.__rowNum__ + 1 : index + 2;
+      const tag = normalizeTag(pickFirstNonEmpty(row, PLAYER_TAG_COLUMNS));
+      const idRaw = pickFirstNonEmpty(row, DISCORD_ID_COLUMN_PREFERENCE);
+      const discord = sanitizeDiscordCandidate(pickPreferredDiscordValue(row));
+      if (!tag) {
+        ignoredRows.push({ rowNumber, reason: idRaw || discord ? "no linked game account" : "blank row" });
+        return;
+      }
+
+      const discordId = sanitizeDiscordIdCandidate(idRaw);
+      if (!/^#[PYLQGRJCUV0289]{3,15}$/.test(tag) || !discordId) {
+        invalidRows.push({ rowNumber, tag, reason: discordId ? "invalid player tag" : "missing or invalid Discord ID" });
+        return;
+      }
+
+      const account = {
+        rowNumber,
+        tag,
+        name: sanitizeNameCandidate(pick(row, ["Name", "Player Name"])),
+        discord,
+        discordId,
+        verified: normalizeWhitespace(pick(row, ["Verified"])).toLowerCase() === "yes",
+      };
+      if (!rowsByTag.has(tag)) rowsByTag.set(tag, []);
+      rowsByTag.get(tag).push(account);
+    });
+
+    const accounts = [];
+    const fileConflicts = [];
+    for (const taggedRows of rowsByTag.values()) {
+      const first = taggedRows[0];
+      if (taggedRows.some((row) => row.discordId !== first.discordId)) {
+        fileConflicts.push({ tag: first.tag, rows: taggedRows, reason: "player tag has multiple Discord IDs in the export" });
+        continue;
+      }
+      const account = taggedRows.find((row) => row.discord) || first;
+      accounts.push({ ...account, verified: taggedRows.some((row) => row.verified) });
+      for (const row of taggedRows) {
+        if (row !== account) ignoredRows.push({ rowNumber: row.rowNumber, tag: row.tag, reason: "duplicate account link" });
+      }
+    }
+    return { totalRows: rows.length, accounts, invalidRows, ignoredRows, fileConflicts };
+  };
+
+  const parseImportWorkbook = (workbook, sheetToRows) => {
+    for (const sheetName of workbook.SheetNames || []) {
+      const sheet = workbook.Sheets[sheetName];
+      if (!sheet) continue;
+      const rows = sheetToRows(sheet, { defval: "", raw: true });
+      const columns = new Set(Object.keys(rows[0] || {}).map(normalizeColumnKey));
+      const hasColumn = (aliases) => aliases.some((alias) => columns.has(normalizeColumnKey(alias)));
+      if (!hasColumn(PLAYER_TAG_COLUMNS)) continue;
+      if (hasColumn(TOWN_HALL_COLUMNS)) {
+        return { source: "clan", sheetName, ...parseXlsxRowsTolerant(rows) };
+      }
+      if (hasColumn(DISCORD_ID_COLUMN_PREFERENCE) && hasColumn(DISCORD_COLUMN_PREFERENCE)) {
+        return { source: "discord", sheetName, ...parseDiscordExportRows(rows) };
+      }
+    }
+    throw new Error("No populated sheet matches a clan members or Discord users export.");
   };
 
   // Extract imported clan values.
@@ -533,13 +602,13 @@
 
     for (const rosterRaw of rosters) {
       const roster = rosterRaw && typeof rosterRaw === "object" ? rosterRaw : {};
-      ensureRosterArrays(roster);
       const rosterId = normalizeWhitespace(roster.id);
       if (!rosterId) continue;
       const rosterTitle = normalizeWhitespace(roster.title);
-      for (const player of roster.main) ingest(player, rosterId, rosterTitle, "main", roster);
-      for (const player of roster.subs) ingest(player, rosterId, rosterTitle, "subs", roster);
-      for (const player of roster.missing) ingest(player, rosterId, rosterTitle, "missing", roster);
+      for (const role of ["main", "subs", "missing"]) {
+        const players = Array.isArray(roster[role]) ? roster[role] : [];
+        for (const player of players) ingest(player, rosterId, rosterTitle, role, roster);
+      }
     }
 
     return { byTag, duplicates };
@@ -570,8 +639,7 @@
     return byTag;
   };
 
-  // Fill a missing canonical Discord ID from an imported account without
-  // overwriting a bot-linked ID already present in playerMetrics.
+  // Fill a missing Discord link or refresh its username when the Discord ID matches.
   const upsertImportedDiscordIdentity = (rosterDataRaw, accountRaw, optionsRaw) => {
     const rosterData = rosterDataRaw && typeof rosterDataRaw === "object" ? rosterDataRaw : null;
     const account = accountRaw && typeof accountRaw === "object" ? accountRaw : {};
@@ -584,7 +652,7 @@
     const existingEntry = byTag[tag] && typeof byTag[tag] === "object" ? byTag[tag] : {};
     const existingIdentity = existingEntry.identity && typeof existingEntry.identity === "object" ? existingEntry.identity : {};
     const currentDiscordId = sanitizeStoredDiscordIdCandidate(existingIdentity.discordId);
-    if (currentDiscordId) return false;
+    if (currentDiscordId && (currentDiscordId !== importedDiscordId || !options.allowSameIdUsernameUpdate)) return false;
 
     const nextEntry = existingEntry;
     const nextIdentity = Object.assign({}, existingIdentity);
@@ -601,8 +669,10 @@
       changed = true;
     }
 
-    nextIdentity.discordId = importedDiscordId;
-    changed = true;
+    if (!currentDiscordId) {
+      nextIdentity.discordId = importedDiscordId;
+      changed = true;
+    }
 
     const importedDiscordUsername = sanitizeDiscordCandidate(account.discord);
     const currentDiscordUsername = sanitizeDiscordCandidate(nextIdentity.discordUsername);
@@ -614,7 +684,7 @@
     }
 
     if (changed) {
-      nextIdentity.discordSource = "xlsx-import";
+      nextIdentity.discordSource = options.source || "xlsx-import";
       nextEntry.identity = nextIdentity;
       if (!Array.isArray(nextEntry.trophyHistoryDaily)) nextEntry.trophyHistoryDaily = [];
       if (!nextEntry.donationCycles || typeof nextEntry.donationCycles !== "object") nextEntry.donationCycles = {};
@@ -659,9 +729,66 @@
     return updates;
   };
 
+  const buildDiscordLinkChange = (rosterData, account, indexed) => {
+    const identity = readPlayerMetricsIdentityByTag(rosterData, account.tag);
+    const currentDiscordId = sanitizeStoredDiscordIdCandidate(identity.discordId);
+    const canonicalUsername = sanitizeDiscordCandidate(identity.discordUsername);
+    const rosterUsername = sanitizeDiscordCandidate(indexed && indexed.player.discord);
+    const current = { discordId: currentDiscordId, discord: canonicalUsername || rosterUsername };
+    if (currentDiscordId && currentDiscordId !== account.discordId) {
+      return { current, conflict: "export Discord ID differs from the saved link" };
+    }
+    if (!currentDiscordId && current.discord && current.discord.toLowerCase() !== account.discord.toLowerCase()) {
+      return { current, conflict: "existing Discord username differs and has no Discord ID" };
+    }
+    return {
+      current,
+      updateIdentity: !currentDiscordId || !!(account.discord && account.discord !== canonicalUsername),
+      updateRoster: !!(indexed && account.discord && account.discord !== rosterUsername),
+    };
+  };
+
+  const buildDiscordImportComparison = (input) => {
+    const { rosterData, accounts, invalidRows, ignoredRows, fileConflicts } = input;
+    const { byTag, duplicates } = buildPreviewTagIndex(rosterData);
+    const duplicateTags = new Set(duplicates.map((item) => item.tag));
+    const conflicts = fileConflicts.slice();
+    const updates = [];
+    let unchanged = 0;
+    let outsideRosterUpdates = 0;
+
+    for (const account of accounts) {
+      const indexed = byTag[account.tag];
+      const change = buildDiscordLinkChange(rosterData, account, indexed);
+      const entry = { account, current: change.current, rosterId: indexed ? indexed.rosterId : "" };
+      const conflict = duplicateTags.has(account.tag) ? "player tag appears in multiple roster rows" : change.conflict;
+      if (conflict) {
+        conflicts.push({ ...entry, reason: conflict });
+      } else if (change.updateIdentity || change.updateRoster) {
+        updates.push(entry);
+        if (!indexed) outsideRosterUpdates++;
+      } else {
+        unchanged++;
+      }
+    }
+
+    return {
+      source: "discord",
+      summary: {
+        unchanged,
+        outsideRosterUpdates,
+        conflicts: conflicts.length,
+        actionableTotal: updates.length,
+        noDataToAdd: updates.length === 0,
+      },
+      buckets: { conflicts, invalidRows, updates, ignoredRows },
+    };
+  };
+
   // Build import comparison.
   const buildImportComparison = (args) => {
     const input = isObj(args) ? args : {};
+    if (input.source === "discord") return buildDiscordImportComparison(input);
     const rosterData = input.rosterData;
     const accounts = Array.isArray(input.accounts) ? input.accounts : [];
     const invalidRows = Array.isArray(input.invalidRows) ? input.invalidRows : [];
@@ -906,6 +1033,34 @@
     };
   };
 
+  const applyDiscordImportComparison = (rosterData, comparison) => {
+    const nextRosterData = cloneJson(rosterData);
+    const { byTag, duplicates } = buildPreviewTagIndex(nextRosterData);
+    const duplicateTags = new Set(duplicates.map((item) => item.tag));
+    let updatedCount = 0;
+    let identityUpdateCount = 0;
+
+    for (const { account } of comparison.buckets.updates) {
+      const indexed = byTag[account.tag];
+      const change = buildDiscordLinkChange(nextRosterData, account, indexed);
+      if (change.conflict || duplicateTags.has(account.tag)) continue;
+
+      const identityUpdated = change.updateIdentity && upsertImportedDiscordIdentity(nextRosterData, {
+        ...account,
+        name: (indexed && indexed.player.name) || account.name,
+      }, {
+        allowDiscordUsernameOverwrite: true,
+        allowSameIdUsernameUpdate: true,
+        source: "discord-xlsx-import",
+      });
+      if (identityUpdated) identityUpdateCount++;
+      if (change.updateRoster) indexed.player.discord = account.discord;
+      if (identityUpdated || change.updateRoster) updatedCount++;
+    }
+
+    return { rosterData: nextRosterData, applied: { updatedCount, identityUpdateCount } };
+  };
+
   // Apply import comparison.
   const applyImportComparison = (args) => {
     const input = isObj(args) ? args : {};
@@ -914,6 +1069,7 @@
     if (!rosterData || !Array.isArray(rosterData.rosters)) {
       throw new Error("rosterData must include a rosters array.");
     }
+    if (comparison.source === "discord") return applyDiscordImportComparison(rosterData, comparison);
 
     const nextRosterData = cloneJson(rosterData);
     const buckets = isObj(comparison.buckets) ? comparison.buckets : {};
@@ -2080,6 +2236,7 @@
     normalizeTag,
     normalizeClanKey,
     parseXlsxRowsTolerant,
+    parseImportWorkbook,
     extractImportedClanValues,
     suggestClanMappings,
     normalizeImportFilters,

@@ -1860,7 +1860,7 @@
         <div class="import-surface">
           <div class="import-section import-file-row">
             <label class="admin-field" for="xlsxInput">
-              <span class="admin-field-label">Member file (.xlsx)</span>
+              <span class="admin-field-label">Clan members or Discord users export (.xlsx)</span>
               <input id="xlsxInput" type="file" class="admin-input" accept=".xlsx" />
             </label>
             <div id="xlsxMeta" class="small muted"></div>
@@ -1868,7 +1868,7 @@
 
           <div id="importLoadWarning" class="import-load-warning hidden" role="alert" aria-live="polite"></div>
 
-          <div class="import-section">
+          <div class="import-section" data-clan-import>
             <div class="import-subhead">Filters</div>
             <div class="import-filter-grid">
               <label class="import-check" for="excludeWarOut">
@@ -1882,12 +1882,12 @@
             </div>
           </div>
 
-          <div class="import-section">
+          <div class="import-section" data-clan-import>
             <div class="import-subhead">Allowed clans</div>
             <div id="allowedClansWrap" class="chip-list"></div>
           </div>
 
-          <div class="import-section">
+          <div class="import-section" data-clan-import>
             <div class="import-subhead">Clan to roster mapping</div>
             <div id="clanMappingList" class="clan-mapping-list"></div>
           </div>
@@ -2060,10 +2060,10 @@
 
 <!-- External XLSX parser plus the shared roster/admin clients. -->
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-  <script src="<?= staticBaseUrl ?>generator.js?v=<?!= encodeURIComponent(assetVersion) ?>"></script>
+  <script src="<?= staticBaseUrl ?>generator.js?v=<?!= encodeURIComponent(String(assetVersion) + '-20261128a') ?>"></script>
   <script src="<?= staticBaseUrl ?>client.js?v=<?!= encodeURIComponent(String(assetVersion) + '-20261106a') ?>"></script>
   <script src="<?= staticBaseUrl ?>war-followup.js?v=<?!= encodeURIComponent(String(assetVersion) + '-20260727d') ?>"></script>
-  <script src="<?= staticBaseUrl ?>admin.js?v=<?!= encodeURIComponent(String(assetVersion) + '-20260801b') ?>"></script>
+  <script src="<?= staticBaseUrl ?>admin.js?v=<?!= encodeURIComponent(String(assetVersion) + '-20261128a') ?>"></script>
 </body>
 
 </html>
