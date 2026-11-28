@@ -11,7 +11,7 @@
   <meta http-equiv="Pragma" content="no-cache" />
   <meta http-equiv="Expires" content="0" />
   <meta name="build-stamp" content="cloudflare-admin" />
-  <link rel="stylesheet" href="./styles.css?v=20261106a-compact" />
+  <link rel="stylesheet" href="./styles.css?v=20261128b" />
   <link rel="stylesheet" href="./war-followup.css?v=20260727d" />
   <style>
     /* Admin-only tweaks */
@@ -539,44 +539,6 @@
 
     .mapping-table-select {
       min-width: 220px;
-    }
-
-    .import-summary-lines {
-      display: grid;
-      gap: 4px;
-      font-size: 12px;
-      color: #cbd5e1;
-    }
-
-    .import-load-warning {
-      border: 1px solid #f59e0b;
-      border-left: 4px solid #f97316;
-      border-radius: 8px;
-      background: rgba(120, 53, 15, 0.42);
-      color: #ffedd5;
-      font-size: 12px;
-      font-weight: 700;
-      line-height: 1.4;
-      padding: 10px 12px;
-    }
-
-    .import-strong {
-      color: #e5e7eb;
-      font-weight: 700;
-    }
-
-    .import-debug {
-      border: 1px solid #334155;
-      border-radius: 8px;
-      background: rgba(15, 23, 42, 0.62);
-      padding: 8px;
-    }
-
-    .import-debug summary {
-      cursor: pointer;
-      color: #cbd5e1;
-      font-weight: 700;
-      user-select: none;
     }
 
     .cwl-preference-apply-summary {
@@ -1768,12 +1730,6 @@
       padding-top: 10px;
     }
 
-    .import-file-row {
-      grid-template-columns: minmax(180px, 300px) minmax(0, 1fr);
-      align-items: end;
-      column-gap: 10px;
-    }
-
     .import-subhead {
       font-weight: 700;
       color: #e5e7eb;
@@ -1857,19 +1813,6 @@
 
     .clan-mapping-item__select {
       width: 100%;
-      min-width: 0;
-    }
-
-    .import-action-row {
-      align-items: center;
-      min-width: 0;
-    }
-
-    .import-summary-wrap {
-      border-top: 1px solid #1f2937;
-      padding-top: 10px;
-      display: grid;
-      gap: 8px;
       min-width: 0;
     }
 
@@ -2179,10 +2122,6 @@
 
       .roster-admin-card__config {
         grid-template-columns: repeat(2, minmax(0, 1fr));
-      }
-
-      .import-file-row {
-        grid-template-columns: 1fr;
       }
     }
 
@@ -2542,61 +2481,80 @@
           <div>
             <h2>Import</h2>
           </div>
-          <span id="importStalePill" class="pill hidden">Compare is stale</span>
+          <span id="importStalePill" class="pill hidden">Recompare required</span>
         </div>
 
         <div class="import-surface">
-          <div class="import-section import-file-row">
-            <label class="admin-field" for="xlsxInput">
-              <span class="admin-field-label">Clan members or Discord users export (.xlsx)</span>
-              <input id="xlsxInput" type="file" class="admin-input" accept=".xlsx" />
+          <div class="import-upload">
+            <div class="import-upload-copy">
+              <span class="import-workbook-icon" aria-hidden="true"></span>
+              <div>
+                <h3>Upload an export</h3>
+                <p id="xlsxHint">Clan members or Discord users · .xlsx</p>
+              </div>
+            </div>
+            <label class="import-file-picker">
+              <span id="xlsxPickerText">Choose workbook</span>
+              <input id="xlsxInput" type="file" accept=".xlsx" aria-describedby="xlsxHint" />
             </label>
-            <div id="xlsxMeta" class="small muted"></div>
-          </div>
-
-          <div id="importLoadWarning" class="import-load-warning hidden" role="alert" aria-live="polite"></div>
-
-          <div class="import-section" data-clan-import>
-            <div class="import-subhead">Filters</div>
-            <div class="import-filter-grid">
-              <label class="import-check" for="excludeWarOut">
-                <input id="excludeWarOut" type="checkbox" checked />
-                <span>Exclude war-out additions</span>
-              </label>
-              <label class="import-check" for="requireDiscord">
-                <input id="requireDiscord" type="checkbox" />
-                <span>Require Discord name</span>
-              </label>
+            <div id="xlsxMeta" class="import-file-meta hidden">
+              <span id="xlsxName" class="import-file-name"></span>
+              <span id="xlsxSource" class="import-file-source"></span>
             </div>
           </div>
 
-          <div class="import-section" data-clan-import>
-            <div class="import-subhead">Allowed clans</div>
-            <div id="allowedClansWrap" class="chip-list"></div>
-          </div>
+          <div id="importLoadWarning" class="import-load-warning hidden" role="alert"></div>
 
-          <div class="import-section" data-clan-import>
-            <div class="import-subhead">Clan to roster mapping</div>
-            <div id="clanMappingList" class="clan-mapping-list"></div>
-          </div>
+          <details class="import-settings hidden" data-clan-import open>
+            <summary>Clan import settings</summary>
+            <div class="import-settings-body">
+              <div class="import-section">
+                <h4 class="import-subhead">Filters</h4>
+                <div class="import-filter-grid">
+                  <label class="import-check" for="excludeWarOut">
+                    <input id="excludeWarOut" type="checkbox" checked />
+                    <span>Exclude war-out additions</span>
+                  </label>
+                  <label class="import-check" for="requireDiscord">
+                    <input id="requireDiscord" type="checkbox" />
+                    <span>Require Discord name</span>
+                  </label>
+                </div>
+              </div>
 
-          <div class="import-section">
-            <div class="admin-actions import-action-row">
-              <button id="compareImportBtn" class="btn secondary" type="button" disabled>Compare with rosters</button>
-              <button id="applyImportBtn" class="btn" type="button" disabled>Apply updates</button>
-              <span id="importActionStatus" class="small muted"></span>
+              <div class="import-section">
+                <h4 class="import-subhead">Allowed clans</h4>
+                <div id="allowedClansWrap" class="chip-list"></div>
+              </div>
+
+              <div class="import-section">
+                <h4 class="import-subhead">Clan to roster mapping</h4>
+                <div id="clanMappingList" class="clan-mapping-list"></div>
+              </div>
             </div>
+          </details>
 
-            <div id="importSummaryWrap" class="import-summary-wrap hidden">
-              <div class="import-subhead">Import summary</div>
-              <div id="importSummaryLines" class="import-summary-lines"></div>
-              <div id="importNoDataMsg" class="import-strong hidden">No data to add.</div>
-              <details id="importDebugDetails" class="import-debug hidden">
-                <summary>Raw details</summary>
-                <pre id="importDebugPre" class="small"></pre>
-              </details>
+          <section id="importSummaryWrap" class="import-summary-wrap hidden" aria-labelledby="importReviewTitle">
+            <h3 id="importReviewTitle">Review import</h3>
+            <dl id="importSummaryMetrics" class="import-metrics"></dl>
+            <p id="importReviewNote" class="import-review-note hidden"></p>
+            <p id="importStaleMessage" class="import-review-note is-stale hidden"></p>
+            <details class="import-details">
+              <summary>Import breakdown</summary>
+              <dl id="importSummaryLines" class="import-summary-lines"></dl>
+            </details>
+            <details id="importDebugDetails" class="import-details hidden">
+              <summary>Raw details</summary>
+              <pre id="importDebugPre" class="small"></pre>
+            </details>
+            <div class="import-action-row">
+              <p id="importActionStatus" role="status"></p>
+              <div class="admin-actions import-buttons">
+                <button id="compareImportBtn" class="btn" type="button" disabled>Compare with rosters</button>
+                <button id="applyImportBtn" class="btn secondary" type="button" disabled>Apply updates</button>
+              </div>
             </div>
-          </div>
+          </section>
         </div>
       </section>
 
@@ -2781,7 +2739,7 @@
   <script src="./generator.js?v=20261128a"></script>
   <script src="./client.js?v=20261106a-compact-data"></script>
   <script src="./war-followup.js?v=20261107b"></script>
-  <script src="./admin.js?v=20261128a"></script>
+  <script src="./admin.js?v=20261128b"></script>
 </body>
 
 </html>
