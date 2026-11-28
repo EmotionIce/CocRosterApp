@@ -356,8 +356,9 @@ const setupQueueRun = (backend, sourceDataRaw, options = {}) => {
   const startedAt = options.startedAt || "2026-05-25T00:00:00.000Z";
   const sourceVersionId = options.sourceVersionId || "";
   const sourceFingerprint = backend.buildActiveRosterSourceFingerprintValidated_(data);
-  backend.writeAutoRefreshRunSourceShards_(runId, data, sourceFingerprint, { rosterIds }, null, sourceVersionId);
-  const tasks = backend.buildAutoRefreshQueueTasks_(runId, rosterIds);
+  const metricCopyKeys = options.metricCopyKeys || [];
+  backend.writeAutoRefreshRunSourceShards_(runId, data, sourceFingerprint, { rosterIds, metricCopyKeyCount: metricCopyKeys.length }, null, sourceVersionId);
+  const tasks = backend.buildAutoRefreshQueueTasks_(runId, rosterIds, { metricCopyKeys });
   const taskIds = backend.writeAutoRefreshQueueTasks_(runId, tasks);
   const current = backend.writeAutoRefreshQueueCurrent_({
     runId,
@@ -5358,6 +5359,54 @@ test("staged queue finalization does not gate canonical completion on side-phase
 	assert.equal(backend.firebaseRequestJson_("internal/autoRefresh/runs/run-1", "GET"), null);
 	assert.equal(backend.firebaseRequestJson_("internal/autoRefresh/lastJob", "GET") !== null, true);
 	assert.equal(backend.__triggers.filter((trigger) => trigger.handler === "autoRefreshWorkerTick").length, 0);
+});
+
+test("scheduled refresh keeps clanless accounts and refuses to publish an incomplete copy", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const source = buildRosterData();
+  source.rosters = [source.rosters[0]];
+  source.rosterOrder = ["main"];
+  const discordId = "1234567890123456789";
+  const tags = ["#8CCVV", "#9PYLQG"];
+  for (const tag of tags) {
+    source.playerMetrics.byTag[tag] = {
+      identity: { tag, discordId, discordUsername: "imported.user", discordSource: "discord-xlsx-import" },
+    };
+  }
+  backend.writeActiveRosterVersionShards_("source-1", source, { publish: true });
+  const copiedEntries = backend.firebaseRequestJson_("activeVersions/source-1/playerMetrics/byTag", "GET");
+  const lightweightSource = clone(source);
+  delete lightweightSource.playerMetrics;
+  const { runId, current, tasks } = setupQueueRun(backend, lightweightSource, {
+    sourceVersionId: "source-1",
+    metricCopyKeys: Object.keys(copiedEntries),
+    processedRosters: 1,
+  });
+  installMetricRangeResponse(backend, copiedEntries);
+  backend.executeAutoRefreshMetricCopyTask_(current, tasks.find((task) => task.type === "metricCopy"), Date.now());
+  stageCompletedRosterOutputs(backend, runId, source);
+  backend.runAutoRefreshRequiredFinalPhases_ = () => ({ ok: true, status: "skipped" });
+  const finalizeTask = tasks.find((task) => task.type === "finalize");
+
+  const encodedTag = backend.encodeFirebaseObjectKey_(tags[0]);
+  const targetPath = "activeVersions/" + runId + "/playerMetrics/byTag/";
+  backend.firebaseRequestJson_(targetPath + encodedTag, "DELETE");
+  backend.firebaseRequestJson_(targetPath + backend.encodeFirebaseObjectKey_("#2GRRR"), "PUT", {
+    identity: { tag: "#2GRRR" },
+    latestSnapshot: { tag: "#2GRRR", trophies: 1000 },
+  });
+  assert.throws(
+    () => backend.executeAutoRefreshFinalizeTask_(current, finalizeTask, Date.now()),
+    /missing copied metrics records in the new version \(1\)/,
+  );
+  assert.equal(backend.readPublishedActiveVersionId_(), "source-1");
+
+  backend.firebaseRequestJson_(targetPath + encodedTag, "PUT", copiedEntries[encodedTag]);
+  const result = backend.executeAutoRefreshFinalizeTask_(current, finalizeTask, Date.now());
+  assert.equal(result.status, "completed");
+  assert.equal(backend.readPublishedActiveVersionId_(), runId);
+  const accounts = backend.readSeasonEventLinkedAccountsForDiscordUser_({ id: discordId, username: "imported.user" });
+  assert.deepEqual(Array.from(accounts, (account) => account.tag).sort(), tags);
 });
 
 test("queue finalization uses source version guard without reading the active payload", () => {

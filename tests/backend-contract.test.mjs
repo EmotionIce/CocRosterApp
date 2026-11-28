@@ -1415,6 +1415,42 @@ test("publish with only Discord identity still runs metrics recapture", () => {
   assert.equal(identity.discordUsername, "phuuni");
 });
 
+test("publish restores missing game metrics while keeping imported off-roster links", () => {
+  const backend = loadBackend();
+  const source = buildValidRosterData();
+  const nowIso = new Date().toISOString();
+  source.lastUpdatedAt = nowIso;
+  source.playerMetrics.byTag["#PLAYER"].latestSnapshot.capturedAt = nowIso;
+  const preview = clone(source);
+  const discordId = "1234567890123456789";
+  const offRosterTags = ["#8CCVV", "#9PYLQG"];
+  preview.playerMetrics.byTag = Object.fromEntries(
+    ["#PLAYER", ...offRosterTags].map((tag) => [tag, {
+      identity: { tag, discordId, discordUsername: "imported.user", discordSource: "discord-xlsx-import" },
+    }]),
+  );
+  const harness = installActiveRosterWriteHarness(backend, source);
+  backend.createPublishArchiveBackupFromSnapshot_ = () => ({ created: false });
+  backend.cleanupPublishArchiveBackups_ = () => 0;
+  backend.firebaseRequestJson_ = () => null;
+  backend.markActiveDataWriteSuccess_ = () => null;
+  backend.reconcileRegularWarFinalizationTriggerStateValidated_ = () => null;
+
+  backend.writePublishedRosterData_(preview);
+
+  const written = harness.getActiveData();
+  const byTag = written.playerMetrics.byTag;
+  assert.equal(byTag["#PLAYER"].latestSnapshot.trophies, 5000);
+  assert.equal(byTag["#PLAYER"].identity.name, "Player");
+  assert.equal(byTag["#PLAYER"].identity.discordId, discordId);
+  for (const tag of offRosterTags) {
+    assert.equal(byTag[tag].identity.discordId, discordId);
+    assert.equal(byTag[tag].latestSnapshot, undefined);
+  }
+  const index = backend.buildActiveVersionLinkedAccountTagIndex_("version-published", written.playerMetrics);
+  assert.deepEqual(Object.keys(index.byDiscordId[discordId]).sort(), [...offRosterTags, "#PLAYER"].sort());
+});
+
 test("publish meta returns the exact canonical written roster only when requested", () => {
   const backend = loadBackend();
   const data = buildValidRosterData();
@@ -1841,6 +1877,12 @@ test("manual link-created missing player survives refresh-all when absent from t
   });
   const linkedData = harness.getActiveData();
   const linkedMissing = linkedData.rosters[0].missing.find((player) => player.tag === "#PYYQQ");
+  const offRosterTags = ["#2YRYR", "#9GGRJ"];
+  for (const tag of offRosterTags) {
+    linkedData.playerMetrics.byTag[tag] = {
+      identity: { tag, discordId: "333333333333333333", discordUsername: "charlie", discordSource: "discord-xlsx-import" },
+    };
+  }
 
   assert.equal(linkResult.ok, true);
   assert.equal(linkResult.created, true);
@@ -1896,6 +1938,10 @@ test("manual link-created missing player survives refresh-all when absent from t
   assert.ok(refreshedMissing);
   assert.equal(refreshedMissing.discord, "charlie");
   assert.equal(refreshResult.rosterData.playerMetrics.byTag["#PYYQQ"].identity.discordId, "333333333333333333");
+  const linkedAfterRefresh = backend.findLinkedAccountsForDiscordUser_(refreshResult.rosterData, { id: "333333333333333333" });
+  assert.deepEqual(Array.from(linkedAfterRefresh, (account) => account.tag).sort(), [...offRosterTags, "#PYYQQ"].sort());
+  const refreshedPlayers = refreshedRoster.main.concat(refreshedRoster.subs, refreshedRoster.missing);
+  assert.ok(offRosterTags.every((tag) => !refreshedPlayers.some((player) => player.tag === tag)));
   assert.deepEqual(backend.firebaseRequestJson_("donationRefresh", "GET"), donationSentinel);
 });
 

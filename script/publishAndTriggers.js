@@ -34,7 +34,23 @@ function writePublishedRosterData_(rosterDataRaw, optionsRaw) {
 			try {
 				const activeMetricDataCount = countPlayerMetricDataEntries_(activeData && activeData.playerMetrics);
 				if (activeMetricDataCount > 0) {
-					validated.playerMetrics = sanitizePlayerMetricsStore_(activeData.playerMetrics, publishedAt);
+					const restoredMetrics = sanitizePlayerMetricsStore_(activeData.playerMetrics, publishedAt);
+					const previewMetrics = validated.playerMetrics;
+					for (const tag of Object.keys(previewMetrics.byTag)) {
+						const previewEntry = previewMetrics.byTag[tag];
+						const identity = previewEntry.identity;
+						if (!hasCanonicalDiscordIdentity_(identity)) continue;
+						const restoredEntry = restoredMetrics.byTag[tag];
+						if (restoredEntry) {
+							restoredEntry.identity = Object.assign({}, restoredEntry.identity, identity, {
+								name: identity.name || restoredEntry.identity.name,
+							});
+						} else {
+							restoredMetrics.byTag[tag] = previewEntry;
+						}
+					}
+					if (previewMetrics.updatedAt > restoredMetrics.updatedAt) restoredMetrics.updatedAt = previewMetrics.updatedAt;
+					validated.playerMetrics = restoredMetrics;
 					validationStepLabel = "validate payload after metrics preservation";
 					validated = validateRosterData_(validated);
 					duplicateDiagnosticsRosterData = validated;
@@ -1355,12 +1371,12 @@ function readAutoRefreshSourceMetricEntriesForTags_(runIdRaw, tagsRaw, sourceVer
 	return readAutoRefreshSourceEntriesForTags_(runIdRaw, basePath, tagsRaw, optionsRaw);
 }
 
-// List encoded player-metric child keys from an immutable source version without
+// List encoded player-metric child keys from an active version without
 // downloading the metric entries themselves.
-function listAutoRefreshSourceMetricKeys_(sourceVersionIdRaw) {
-	const sourceVersionId = normalizeActiveVersionId_(sourceVersionIdRaw);
-	if (!sourceVersionId) return [];
-	return listFirebaseChildKeys_(buildActiveVersionPath_(sourceVersionId, "playerMetrics/byTag"));
+function listActiveVersionPlayerMetricKeys_(versionIdRaw) {
+	const versionId = normalizeActiveVersionId_(versionIdRaw);
+	if (!versionId) return [];
+	return listFirebaseChildKeys_(buildActiveVersionPath_(versionId, "playerMetrics/byTag"));
 }
 
 // Copy a bounded metric-key chunk from the source active version into this run's
@@ -3724,7 +3740,7 @@ function startAutoRefreshQueueCoordinator_(optionsRaw) {
 		let metricKeyReadMs = 0;
 		if (sourceVersionId && !(sourceSnapshot && sourceSnapshot.sourceMetricsLoaded === true)) {
 			const metricKeyReadStartMs = Date.now();
-			metricCopyKeys = listAutoRefreshSourceMetricKeys_(sourceVersionId);
+			metricCopyKeys = listActiveVersionPlayerMetricKeys_(sourceVersionId);
 			metricKeyReadMs = Math.max(0, Date.now() - metricKeyReadStartMs);
 			if (!hasAutoRefreshJobBudgetFor_(executionStartMs, AUTO_REFRESH_QUEUE_WORKER_START_RESERVE_MS)) {
 				return deferFreshAutoRefreshStartForBudget_("sourceMetricKeysTooSlowBeforeQueueCreate", startedAt, executionStartMs, AUTO_REFRESH_QUEUE_WORKER_START_RESERVE_MS);
@@ -4097,14 +4113,6 @@ function restoreAutoRefreshUnplacedSourcePlayers_(runIdRaw, rosterIdsRaw, source
 	return Object.keys(finalTagSet).sort();
 }
 
-// Count active-version metric entries using a shallow byTag read.
-function countActiveVersionPlayerMetricEntriesShallow_(versionIdRaw) {
-	const versionId = normalizeActiveVersionId_(versionIdRaw);
-	if (!versionId) return 0;
-	const encoded = firebaseRequestJson_(buildActiveVersionPath_(versionId, "playerMetrics/byTag"), "GET", undefined, { shallow: "true" });
-	return encoded && typeof encoded === "object" && !Array.isArray(encoded) ? Object.keys(encoded).length : 0;
-}
-
 // Build a manifest from source metadata without rebuilding the full roster
 // payload. The target active version already contains completed roster shards.
 function buildAutoRefreshActiveVersionManifestFromSourceMeta_(runIdRaw, sourceMetaRaw, rosterIdsRaw, optionsRaw) {
@@ -4419,6 +4427,7 @@ function publishCloudflareSeasonEventsAfterAutoRefreshCwlBestEffort_(refreshRaw,
 // completion markers.
 function verifyAutoRefreshMetricCopyTasksComplete_(runIdRaw, taskIdsRaw) {
 	const taskIds = Array.isArray(taskIdsRaw) ? taskIdsRaw : [];
+	const metricKeys = new Set();
 	for (let i = 0; i < taskIds.length; i++) {
 		const taskId = String(taskIds[i] == null ? "" : taskIds[i]).trim();
 		if (!taskId) continue;
@@ -4427,7 +4436,13 @@ function verifyAutoRefreshMetricCopyTasksComplete_(runIdRaw, taskIdsRaw) {
 		if (!isAutoRefreshTaskResultComplete_(runIdRaw, task)) {
 			throw new Error("Auto-refresh finalization missing metric copy marker: " + taskId + ".");
 		}
+		const taskKeys = Array.isArray(task.metricKeys) ? task.metricKeys : [];
+		for (const keyRaw of taskKeys) {
+			const key = normalizeAutoRefreshMetricCopyKey_(keyRaw);
+			if (key) metricKeys.add(key);
+		}
 	}
+	return metricKeys;
 }
 
 function ensureAutoRefreshCloudflarePublicDataPublished_(currentRaw, labelRaw, optionsRaw) {
@@ -5356,7 +5371,19 @@ function executeAutoRefreshFinalizeTask_(currentRaw, taskRaw, executionStartMsRa
 		return { ok: true, status: "stale", stale: true, summary: summary, processedRosters: current.processedRosters, issueCount: current.issueCount };
 	}
 	if (stagedMetricsMode) {
-		verifyAutoRefreshMetricCopyTasksComplete_(runId, current.taskIds);
+		const copiedMetricKeys = verifyAutoRefreshMetricCopyTasksComplete_(runId, current.taskIds);
+		if (sourceMeta.metricCopyKeyCount != null && copiedMetricKeys.size !== toNonNegativeInt_(sourceMeta.metricCopyKeyCount)) {
+			throw new Error("Auto-refresh finalization did not verify all planned metric copies.");
+		}
+		// Check the actual target, including linked accounts outside every roster.
+		const stagedMetricKeys = new Set(listActiveVersionPlayerMetricKeys_(runId));
+		let missingMetricCount = 0;
+		for (const key of copiedMetricKeys) {
+			if (!stagedMetricKeys.has(key)) missingMetricCount++;
+		}
+		if (missingMetricCount > 0) {
+			throw new Error("Auto-refresh finalization found missing copied metrics records in the new version (" + missingMetricCount + ").");
+		}
 		const verifiedResults = verifyAutoRefreshFinalizeResultMarkers_(runId, rosterIds, { includeActiveRosters: false });
 		let rosterPlayerTags = assertAutoRefreshRosterWriteTagsUnique_(verifiedResults.rosterWriteByRosterId, rosterIds);
 		if (!rosterPlayerTags) rosterPlayerTags = assertAutoRefreshActiveRosterShardTagsUnique_(runId, rosterIds);
@@ -5366,7 +5393,7 @@ function executeAutoRefreshFinalizeTask_(currentRaw, taskRaw, executionStartMsRa
 		const playerWarFinalization = finalizeAutoRefreshPlayerWarPerformance_(runId, verifiedResults, { nowIso: new Date().toISOString() });
 		const writeStartMs = Date.now();
 		const writtenAt = new Date().toISOString();
-		const playerMetricEntryCount = countActiveVersionPlayerMetricEntriesShallow_(runId);
+		const playerMetricEntryCount = stagedMetricKeys.size;
 		const manifest = buildAutoRefreshActiveVersionManifestFromSourceMeta_(runId, sourceMeta, rosterIds, {
 			source: ACTIVE_DATA_WRITE_SOURCE_AUTO_REFRESH,
 			runId: runId,
