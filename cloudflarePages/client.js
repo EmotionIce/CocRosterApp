@@ -1287,18 +1287,13 @@
         return titleCase(state);
     };
 
-    // Build placement label.
-    const buildPlacementLabel = (ctx) => {
+    // Build the regular-war placement label.
+    const buildRegularWarPlacementLabel = (ctx) => {
         if (!ctx || !ctx.player) return "-";
-        const trackingMode = toStr(ctx.trackingMode).trim() === "regularWar" ? "regularWar" : "cwl";
         const role = toStr(ctx.role).trim().toLowerCase();
-        if (trackingMode === "regularWar") {
-            if (role === "main") return ctx.player.slot == null ? "In war" : ("In war #" + toStr(ctx.player.slot));
-            if (role === "missing") return "Temporarily missing";
-            return "Out of war";
-        }
-        if (role === "sub") return "Sub";
-        return ctx.player.slot == null ? "Main" : ("Main #" + toStr(ctx.player.slot));
+        if (role === "main") return ctx.player.slot == null ? "In war" : ("In war #" + toStr(ctx.player.slot));
+        if (role === "missing") return "Temporarily missing";
+        return "Out of war";
     };
 
     // Build long term war stats layer.
@@ -1462,7 +1457,7 @@
             const inLineup = hasSlot || !!result || !!reminderMember;
             const stars = hasSlot ? starsByTag[tag] : result && result.missed !== true ? result.stars : null;
             const attacked = Number.isInteger(stars) && stars >= 0 && stars <= 3;
-            const state = !inLineup ? "benched" : warState === "preparation" ? "upcoming"
+            const state = warState === "preparation" ? "upcoming" : !inLineup ? "benched"
                 : attacked ? "attacked" : warState === "warended" ? "missed" : "pending";
             days[snapshot.roundIndex] = { day: snapshot.roundIndex + 1, state: state, stars: state === "attacked" ? stars : 0 };
         });
@@ -1475,7 +1470,7 @@
         strip.setAttribute("aria-label", "CWL attacks by day");
         getPlayerCwlAttackDays(cwlStatsRaw, tagRaw).forEach((day) => {
             const details = day.state === "attacked" ? day.stars + " of 3 stars"
-                : day.state === "benched" ? "not in the active lineup; no attack possible"
+                : day.state === "benched" ? "no attack scheduled"
                 : day.state === "missed" ? "missed attack"
                 : day.state === "pending" ? "attack pending"
                 : day.state === "upcoming" ? "war has not started"
@@ -2072,167 +2067,6 @@
         };
     };
 
-    // Find roster player by tag.
-    const findRosterPlayerByTag = (roster, tagRaw) => {
-        const tag = normalizeClanTag(tagRaw);
-        if (!tag) return null;
-        const players = []
-            .concat(Array.isArray(roster && roster.main) ? roster.main : [])
-            .concat(Array.isArray(roster && roster.subs) ? roster.subs : [])
-            .concat(Array.isArray(roster && roster.missing) ? roster.missing : []);
-        for (let i = 0; i < players.length; i++) {
-            const player = normalizePlayer(players[i]);
-            if (player.tag === tag) return player;
-        }
-        return null;
-    };
-
-    // Get roster player label.
-    const getRosterPlayerLabel = (roster, tagRaw) => {
-        const tag = normalizeClanTag(tagRaw);
-        if (!tag) return "";
-        const player = findRosterPlayerByTag(roster, tag);
-        const name = toStr(player && player.name).trim();
-        return name || tag;
-    };
-
-    // Get roster bench suggestion model.
-    const getRosterBenchSuggestionModel = (roster) => {
-        if (getRosterTrackingMode(roster) !== "cwl") return null;
-        if (isCwlPreparationActivePublic_(roster)) return null;
-        const raw = roster && typeof roster === "object" && roster.benchSuggestions && typeof roster.benchSuggestions === "object"
-            ? roster.benchSuggestions
-            : null;
-        if (!raw) return null;
-
-        const benchByTag = Object.create(null);
-        const swapInByTag = Object.create(null);
-        const notesByTag = Object.create(null);
-        const pairByTag = Object.create(null);
-        const benchTags = [];
-        const swapInTags = [];
-        const pairs = [];
-        const seenBenchTags = Object.create(null);
-        const seenSwapInTags = Object.create(null);
-        const seenPairs = Object.create(null);
-
-        // Add bench tag.
-        const addBenchTag = (tagRaw) => {
-            const tag = normalizeClanTag(tagRaw);
-            if (!tag || seenBenchTags[tag]) return "";
-            seenBenchTags[tag] = true;
-            benchByTag[tag] = true;
-            benchTags.push(tag);
-            return tag;
-        };
-
-        // Add swap in tag.
-        const addSwapInTag = (tagRaw) => {
-            const tag = normalizeClanTag(tagRaw);
-            if (!tag || seenSwapInTags[tag]) return "";
-            seenSwapInTags[tag] = true;
-            swapInByTag[tag] = true;
-            swapInTags.push(tag);
-            return tag;
-        };
-
-        const rawPairs = Array.isArray(raw.pairs) ? raw.pairs : [];
-        for (let i = 0; i < rawPairs.length; i++) {
-            const pair = rawPairs[i] && typeof rawPairs[i] === "object" ? rawPairs[i] : {};
-            const outTag = addBenchTag(pair.outTag);
-            const inTag = addSwapInTag(pair.inTag);
-            if (!outTag || !inTag) continue;
-            const pairKey = outTag + "|" + inTag;
-            if (seenPairs[pairKey]) continue;
-            seenPairs[pairKey] = true;
-
-            const reasonText = toStr(pair.reasonText).trim();
-            const reasonCode = toStr(pair.reasonCode).trim();
-            const outLabel = getRosterPlayerLabel(roster, outTag) || outTag;
-            const inLabel = getRosterPlayerLabel(roster, inTag) || inTag;
-            const outNote = "Suggested out for " + inLabel + (reasonText ? (": " + reasonText) : "");
-            const inNote = "Suggested in for " + outLabel + (reasonText ? (": " + reasonText) : "");
-            const normalizedPair = {
-                outTag,
-                inTag,
-                outLabel,
-                inLabel,
-                reasonCode,
-                reasonText,
-            };
-
-            notesByTag[outTag] = outNote;
-            notesByTag[inTag] = inNote;
-            pairByTag[outTag] = Object.assign({ status: "out", noteText: outNote }, normalizedPair);
-            pairByTag[inTag] = Object.assign({ status: "in", noteText: inNote }, normalizedPair);
-            pairs.push(normalizedPair);
-        }
-
-        const rawBenchTags = Array.isArray(raw.benchTags) ? raw.benchTags : [];
-        for (let i = 0; i < rawBenchTags.length; i++) {
-            const tag = addBenchTag(rawBenchTags[i]);
-            if (!tag || notesByTag[tag]) continue;
-            const noteText = "Suggested bench out";
-            notesByTag[tag] = noteText;
-            pairByTag[tag] = { status: "out", noteText };
-        }
-
-        const rawSwapInTags = Array.isArray(raw.swapInTags) ? raw.swapInTags : [];
-        for (let i = 0; i < rawSwapInTags.length; i++) {
-            const tag = addSwapInTag(rawSwapInTags[i]);
-            if (!tag || notesByTag[tag]) continue;
-            const noteText = "Suggested swap in";
-            notesByTag[tag] = noteText;
-            pairByTag[tag] = { status: "in", noteText };
-        }
-
-        const updatedAtRaw = toStr(raw.updatedAt).trim();
-        const resultRaw = raw.result && typeof raw.result === "object" ? raw.result : {};
-        const hasResultData = Object.keys(resultRaw).length > 0;
-        if (!updatedAtRaw && !benchTags.length && !swapInTags.length && !pairs.length && !hasResultData) {
-            return null;
-        }
-
-        return {
-            updatedAtRaw,
-            updatedAtLabel: updatedAtRaw ? formatProfileTimestamp(updatedAtRaw) : "",
-            benchTags,
-            swapInTags,
-            pairs,
-            benchByTag,
-            swapInByTag,
-            notesByTag,
-            pairByTag,
-            result: {
-                benchCount: benchTags.length || toNonNegativeInt(resultRaw.benchCount),
-                swapCount: pairs.length || toNonNegativeInt(resultRaw.swapCount),
-                rosterPoolSize: toNonNegativeInt(resultRaw.rosterPoolSize),
-                activeSlots: toNonNegativeInt(resultRaw.activeSlots),
-                needsRewardsCount: toNonNegativeInt(resultRaw.needsRewardsCount),
-            },
-        };
-    };
-
-    // Get player bench suggestion.
-    const getPlayerBenchSuggestion = (suggestionModel, tagRaw) => {
-        const tag = normalizeClanTag(tagRaw);
-        if (!tag || !suggestionModel) return null;
-        const pair = suggestionModel.pairByTag && suggestionModel.pairByTag[tag] ? suggestionModel.pairByTag[tag] : null;
-        const status = pair && pair.status
-            ? pair.status
-            : (suggestionModel.benchByTag && suggestionModel.benchByTag[tag]
-                ? "out"
-                : (suggestionModel.swapInByTag && suggestionModel.swapInByTag[tag] ? "in" : ""));
-        if (!status && !(suggestionModel.notesByTag && suggestionModel.notesByTag[tag])) return null;
-
-        return {
-            status,
-            statusLabel: status === "out" ? "Suggested out" : (status === "in" ? "Suggested in" : "Suggested"),
-            noteText: toStr(pair && pair.noteText).trim() || toStr(suggestionModel.notesByTag && suggestionModel.notesByTag[tag]).trim(),
-            pair: pair || null,
-        };
-    };
-
     // Find player context.
     const findPlayerContext = (tagRaw, rosterIdRaw) => {
         const tag = normalizeClanTag(tagRaw);
@@ -2277,7 +2111,6 @@
             const subs = Array.isArray(displayRoster && displayRoster.subs) ? displayRoster.subs : [];
             const missing = Array.isArray(displayRoster && displayRoster.missing) ? displayRoster.missing : [];
             const trackingMode = getRosterTrackingMode(roster);
-            const suggestionModel = trackingMode === "cwl" ? getRosterBenchSuggestionModel(roster) : null;
             const sections = [
                 { role: "main", players: main },
                 { role: "sub", players: subs },
@@ -2303,8 +2136,6 @@
                         regularWar: getPlayerRegularWarStats(roster && roster.regularWar, tag, performance),
                         longTerm: getPlayerLongTermWarStats(performance, tag),
                         warPerformance: performance,
-                        suggestionModel,
-                        suggestion: trackingMode === "cwl" ? getPlayerBenchSuggestion(suggestionModel, tag) : null,
                         canonicalRole: canonicalEntry ? canonicalEntry.role : "",
                     };
                 }
@@ -3917,16 +3748,12 @@
         const roleLabel = roleRaw || "Member";
         const publicFormScore = buildPlayerPublicFormScore(trackingMode, cwl, longTerm, context && context.warPerformance, tag);
         const liveStatusMeta = buildProfileTopbarLiveStatusMeta(trackingMode, role, regularWar, cwl);
-        const placementLabel = buildPlacementLabel(context);
+        const placementLabel = trackingMode === "regularWar" ? buildRegularWarPlacementLabel(context) : "-";
         const hasStoredTh = localPlayer.th !== "" && localPlayer.th != null;
         const localStoredThLabel = hasStoredTh ? ("TH" + localPlayer.th) : "Not set";
         const discordLabel = getDisplayDiscordUsernameForPlayer(localPlayer, lastRenderedData) || "Not set";
         const localNotes = context && Array.isArray(localPlayer.notes) ? localPlayer.notes : [];
-        const suggestion = trackingMode === "cwl"
-            ? (context && context.suggestion ? context.suggestion : getPlayerBenchSuggestion(context && context.suggestionModel, tag))
-            : null;
         const rosterName = toStr(context && context.rosterTitle).trim() || "-";
-        const rosterSlot = context && context.player ? placementLabel : "-";
         const cwlStarsLabel = cwl.possibleStars > 0 ? (formatNumber(cwl.starsTotal) + " / " + formatNumber(cwl.possibleStars)) : "-";
         const cwlAvgDestructionLabel = cwl.avgDestruction != null ? formatPercent(cwl.avgDestruction, 0) : "-";
         const cwlAttacksLabel = cwl.resolvedWarDays > 0
@@ -3963,10 +3790,8 @@
             actionButtons.push('<button type="button" class="profile-action-btn secondary" data-profile-edit="1">Edit player</button>');
         }
 
-        const placementTone = context && context.player
-            ? (trackingMode === "regularWar"
-                ? (role === "main" ? "success" : (role === "missing" ? "alert" : "warning"))
-                : (role === "sub" ? "warning" : "success"))
+        const placementTone = trackingMode === "regularWar" && context && context.player
+            ? (role === "main" ? "success" : (role === "missing" ? "alert" : "warning"))
             : "";
         const regularWarStateLabel = formatWarStateLabel(regularWar.currentWarState || "notinwar");
         const clanDisplay = clanName || clanTag
@@ -3982,7 +3807,7 @@
 
         const overviewQuickItems = trackingMode === "regularWar"
             ? [
-                renderSummaryItem("Roster status", rosterSlot, { tone: placementTone }),
+                renderSummaryItem("Roster status", placementLabel, { tone: placementTone }),
                 renderSummaryItem("War state", regularWarStateLabel),
                 renderSummaryItem("Current attacks", regularCurrentAttacksLabel, {
                     tone: regularWar.currentWarState === "inwar" && regularWar.current.attacksRemaining > 0 ? "alert" : "",
@@ -3992,14 +3817,12 @@
                 }),
             ]
             : [
-                renderSummaryItem("Roster status", rosterSlot, { tone: placementTone }),
+                renderSummaryItem("Roster", rosterName),
                 renderSummaryItem("CWL stars", cwlStarsLabel, {
                     tone: cwl.possibleStars > 0 ? (cwl.starsTotal < 8 ? "alert" : "success") : "",
                 }),
                 renderSummaryItem("Avg destruction", cwlAvgDestructionLabel),
-                suggestion
-                    ? renderSummaryItem("Suggestion", suggestion.statusLabel, { tone: suggestion.status === "out" ? "warning" : "success" })
-                    : renderSummaryItem("Attacks made", cwlAttacksLabel),
+                renderSummaryItem("Attacks made", cwlAttacksLabel),
             ];
 
         const overviewDangerNotices = [];
@@ -4007,9 +3830,6 @@
         const overviewNoteNotices = [];
         for (let i = 0; i < localNotes.length; i++) {
             overviewNoteNotices.push(renderNotice("Roster note", localNotes[i], "note"));
-        }
-        if (trackingMode === "cwl" && suggestion && suggestion.noteText) {
-            overviewNoteNotices.push(renderNotice("Suggestion note", suggestion.noteText, "note"));
         }
         if (storedThMismatch) {
             overviewInfoNotices.push(renderNotice("TH mismatch", "Stored TH and official TH differ.", "warning"));
@@ -4068,24 +3888,18 @@
         const heroHtml = overviewHtml;
 
         const localInfoCards = context && context.player ? [
-            renderMetaCard("Roster name", context.rosterTitle || "-", {
+            renderMetaCard("Roster name", rosterName, {
                 emptyText: "Not assigned",
                 subText: context.rosterId ? ("Roster ID " + context.rosterId) : "",
             }),
-            renderMetaCard("Roster status", placementLabel, { alert: role === "sub" || role === "missing" }),
+            trackingMode === "regularWar" ? renderMetaCard("Roster status", placementLabel, { alert: role === "sub" || role === "missing" }) : "",
             renderMetaCard("Discord", discordLabel, { emptyText: "Not set" }),
             renderMetaCard("Stored TH", localStoredThLabel, {
                 alert: storedThMismatch,
                 subText: storedThMismatch ? ("Official TH" + formatNumber(toNonNegativeInt(townHallLevel))) : "",
             }),
-            trackingMode === "cwl"
-                ? renderMetaCard("Suggestion status", suggestion ? suggestion.statusLabel : "None", {
-                    emptyText: "None",
-                    alert: suggestion && suggestion.status === "out",
-                })
-                : renderMetaCard("Current war state", regularWarStateLabel),
+            trackingMode === "regularWar" ? renderMetaCard("Current war state", regularWarStateLabel) : "",
             officialNameDiffers ? renderMetaCard("Official name", player.name, { alert: true }) : "",
-            trackingMode === "cwl" && suggestion && suggestion.noteText ? renderMetaCard("Suggestion note", suggestion.noteText) : "",
         ].filter(Boolean).join("") : "";
 
         const cwlStatsHtml = [
@@ -4189,12 +4003,10 @@
 
         const cwlPreviewItems = [
             renderSummaryItem("CWL stars", cwlStarsLabel, { tone: cwl.possibleStars > 0 ? (cwl.starsTotal < 8 ? "alert" : "success") : "" }),
-            suggestion
-                ? renderSummaryItem("Suggestion", suggestion.statusLabel, { tone: suggestion.status === "out" ? "warning" : "success" })
-                : renderSummaryItem("Attacks made", cwlAttacksLabel),
+            renderSummaryItem("Attacks made", cwlAttacksLabel),
         ];
         const regularWarPreviewItems = [
-            renderSummaryItem("Roster", context && context.player ? placementLabel : "-", { tone: placementTone }),
+            renderSummaryItem("Roster", placementLabel, { tone: placementTone }),
             renderSummaryItem("Live status", liveStatusMeta.text, { tone: liveStatusMeta.tone }),
         ];
         const longTermPreviewItems = [
@@ -7136,56 +6948,6 @@
         return section;
     };
 
-    // Render roster suggestion banner.
-    const renderRosterSuggestionBanner = (roster, suggestionModel) => {
-        if (!suggestionModel) return null;
-
-        const result = suggestionModel.result || {};
-        const swapCount = Number.isFinite(Number(result.swapCount)) ? Number(result.swapCount) : suggestionModel.pairs.length;
-        const needsRewardsCount = Number.isFinite(Number(result.needsRewardsCount)) ? Number(result.needsRewardsCount) : 0;
-        const hasSwapDetails = suggestionModel.pairs.length > 0;
-        const banner = document.createElement(hasSwapDetails ? "details" : "div");
-        banner.className = "roster-suggestion-banner"
-            + (swapCount > 0 ? "" : " is-empty")
-            + (hasSwapDetails ? " roster-suggestion-banner--collapsible" : "");
-        const copy = el("div", "roster-suggestion-banner__copy");
-        copy.appendChild(el("div", "roster-suggestion-banner__eyebrow", "Saved bench suggestions"));
-        copy.appendChild(el(
-            "div",
-            "roster-suggestion-banner__title",
-            swapCount > 0 ? (swapCount + " " + pluralize(swapCount, "swap", "swaps") + " pending") : "No swaps currently suggested"
-        ));
-
-        const metaParts = [];
-        if (suggestionModel.updatedAtLabel) metaParts.push("Updated " + suggestionModel.updatedAtLabel);
-        if (needsRewardsCount > 0) metaParts.push(needsRewardsCount + " players still need stars");
-        if (swapCount === 0 && suggestionModel.updatedAtRaw) metaParts.push("Last saved review found no pending swaps");
-        if (metaParts.length) copy.appendChild(el("div", "roster-suggestion-banner__meta", metaParts.join(" • ")));
-        if (hasSwapDetails) {
-            const summary = document.createElement("summary");
-            summary.className = "roster-suggestion-banner__summary";
-            summary.appendChild(copy);
-            summary.appendChild(el("span", "roster-suggestion-banner__toggle", "View swaps"));
-            banner.appendChild(summary);
-        } else {
-            banner.appendChild(copy);
-        }
-
-        if (hasSwapDetails) {
-            const list = el("div", "roster-suggestion-list");
-            for (let i = 0; i < suggestionModel.pairs.length; i++) {
-                const pair = suggestionModel.pairs[i];
-                const item = el("div", "roster-suggestion-item");
-                item.appendChild(el("div", "roster-suggestion-item__title", pair.outLabel + " -> " + pair.inLabel));
-                if (pair.reasonText) item.appendChild(el("div", "roster-suggestion-item__reason", pair.reasonText));
-                list.appendChild(item);
-            }
-            banner.appendChild(list);
-        }
-
-        return banner;
-    };
-
     // Read one optional non-negative form metric without turning missing values into zero.
     const readOptionalPlayerFormMetric = (entryRaw, key) => {
         const entry = entryRaw && typeof entryRaw === "object" ? entryRaw : null;
@@ -7501,7 +7263,6 @@
         const roleRaw = toStr(context.role).trim().toLowerCase();
         const role = roleRaw === "main" || roleRaw === "missing" ? roleRaw : "sub";
         const isSub = role === "sub";
-        const hideSuggestions = !!context.hideSuggestions;
         const player = normalizePlayer(rawPlayer);
         const projectedReadOnly = player.projectedParticipant === true;
         const playerTag = normalizeClanTag(player.tag);
@@ -7510,9 +7271,6 @@
         const regularWarStats = getPlayerRegularWarStats(context.regularWarStats, playerTag, context.warPerformance);
         const longTermStats = getPlayerLongTermWarStats(context.warPerformance, playerTag);
         const publicFormScore = buildPlayerPublicFormScore(trackingMode, cwlStats, longTermStats, context.warPerformance, playerTag);
-        const playerSuggestion = hideSuggestions || trackingMode !== "cwl"
-            ? null
-            : getPlayerBenchSuggestion(context.suggestionModel, playerTag);
         const clanAbsentInPrep =
             typeof window !== "undefined" &&
             window.ROSTER_ADMIN_MODE &&
@@ -7524,8 +7282,6 @@
         if (trackingMode === "cwl") wrap.classList.add("roster-player-card--cwl");
         wrap.dataset.tag = playerTag;
         wrap.dataset.rosterId = toStr(context.rosterId).trim();
-        if (trackingMode === "cwl" && playerSuggestion && playerSuggestion.status === "out") wrap.classList.add("suggest-bench");
-        if (trackingMode === "cwl" && playerSuggestion && playerSuggestion.status === "in") wrap.classList.add("suggest-in");
         if (clanAbsentInPrep) wrap.classList.add("is-clan-absent");
         if (projectedReadOnly) wrap.classList.add("is-projected-participant");
         if (player.projectionStale) wrap.classList.add("is-projection-stale");
@@ -7690,10 +7446,6 @@
             }
             wrap.appendChild(attentionRow);
         }
-        if (trackingMode === "cwl" && playerSuggestion && playerSuggestion.noteText) {
-            wrap.appendChild(el("div", "player-suggest-note", playerSuggestion.noteText));
-        }
-
         const buildActions = getPlayerActionBuilder();
         if (buildActions && !projectedReadOnly) {
             const actionNode = buildActions({
@@ -7744,42 +7496,20 @@
         missingSectionExpandedByRoster[key] = !!expanded;
     };
 
+    // Retain each player's role and original section index for admin actions.
+    const getRosterSectionEntries = (players, role) =>
+        players.map((player, index) => ({ player, role, index }));
+
     // Render roster section.
-    const renderRosterSection = (label, players, optionsRaw) => {
-        const options = optionsRaw && typeof optionsRaw === "object" ? optionsRaw : {};
-        const data = options.data && typeof options.data === "object" ? options.data : null;
-        const role = options.role;
-        const trackingMode = options.trackingMode;
-        const rosterId = options.rosterId;
-        const rosterTitle = options.rosterTitle;
-        const roster = options.roster && typeof options.roster === "object" ? options.roster : null;
-        const cwlStats = options.cwlStats;
-        const regularWarStats = options.regularWarStats;
-        const warPerformance = options.warPerformance;
-        const suggestionModel = options.suggestionModel;
-        const hideSuggestions = !!options.hideSuggestions;
-        const hideHeading = !!options.hideHeading;
+    const renderRosterSection = (label, entries, options) => {
         const frag = document.createDocumentFragment();
-        if (!hideHeading) {
+        if (!options.hideHeading) {
             frag.appendChild(el("h3", "", label));
         }
 
         const list = el("div", "roster-list");
-        for (let i = 0; i < players.length; i++) {
-            list.appendChild(renderPlayerCard(players[i], {
-                role,
-                trackingMode,
-                index: i,
-                rosterId: toStr(rosterId),
-                rosterTitle: toStr(rosterTitle),
-                roster: roster,
-                cwlStats: cwlStats,
-                regularWarStats: regularWarStats,
-                warPerformance: warPerformance,
-                suggestionModel: suggestionModel,
-                hideSuggestions: hideSuggestions,
-                data: data,
-            }));
+        for (const { player, role, index } of entries) {
+            list.appendChild(renderPlayerCard(player, { ...options, role, index }));
         }
         frag.appendChild(list);
 
@@ -7830,18 +7560,8 @@
 
         const body = el("div", "roster-section-body");
         body.hidden = !initialExpanded;
-        body.appendChild(renderRosterSection(label, listPlayers, {
-            role: options.role,
-            trackingMode: options.trackingMode,
-            rosterId: options.rosterId,
-            rosterTitle: options.rosterTitle,
-            roster: options.roster,
-            cwlStats: options.cwlStats,
-            regularWarStats: options.regularWarStats,
-            warPerformance: options.warPerformance,
-            suggestionModel: options.suggestionModel,
-            hideSuggestions: options.hideSuggestions,
-            data: options.data,
+        body.appendChild(renderRosterSection(label, getRosterSectionEntries(listPlayers, "missing"), {
+            ...options,
             hideHeading: true,
         }));
         section.appendChild(body);
@@ -7862,7 +7582,6 @@
         const options = opts && typeof opts === "object" ? opts : {};
         const rosterData = options.data && typeof options.data === "object" ? options.data : null;
         const showEmptySections = options.showEmptySections !== false;
-        const hideSuggestions = !!options.hideSuggestions;
         const expandMissingByDefault = !!options.expandMissingByDefault;
         const trackingMode = getRosterTrackingMode(roster);
         const prepActive = trackingMode === "cwl" && isCwlPreparationActivePublic_(roster);
@@ -7870,7 +7589,6 @@
         const subPlayers = Array.isArray(roster && roster.subs) ? roster.subs : [];
         const missingPlayers = Array.isArray(roster && roster.missing) ? roster.missing : [];
         const clanProfileUrl = getClanProfileUrl(roster && roster.connectedClanTag);
-        const suggestionModel = hideSuggestions || prepActive || trackingMode !== "cwl" ? null : getRosterBenchSuggestionModel(roster);
         const regularWarData = roster && roster.regularWar && typeof roster.regularWar === "object" ? roster.regularWar : {};
         const regularWarCurrentMeta = regularWarData.currentWar && typeof regularWarData.currentWar === "object" ? regularWarData.currentWar : {};
         const cwlStatsData = roster && roster.cwlStats && typeof roster.cwlStats === "object" ? roster.cwlStats : {};
@@ -7917,7 +7635,7 @@
         const identity = el("div", "roster-head__identity");
         const eyebrowText = trackingMode === "regularWar"
             ? "Regular war roster"
-            : (prepActive ? "Planned CWL assignment" : "CWL roster");
+            : (prepActive ? "CWL preparation" : "CWL roster");
         identity.appendChild(el("div", "roster-head__eyebrow", eyebrowText));
         const h2 = document.createElement("h2");
         const titleText = toStr(roster.title);
@@ -7973,20 +7691,11 @@
             return clock;
         };
         const meta = el("div", "roster-meta roster-command-row");
-        meta.appendChild(buildHeadMetric(
-            trackingMode === "regularWar" ? "In war" : (prepActive ? "Assigned" : "Main lineup"),
-            roster.badges && roster.badges.main,
-            "primary",
-            prepActive ? "\u2713" : "⚔"
-        ));
-        meta.appendChild(buildHeadMetric(
-            trackingMode === "regularWar" ? "Out of war" : (prepActive ? "Bench" : "Substitutes"),
-            roster.badges && roster.badges.subs,
-            "secondary",
-            "⬡"
-        ));
-        if (prepActive) {
-            meta.appendChild(el("span", "badge roster-prep-public-badge roster-head-status", "Planned assignments"));
+        if (trackingMode === "regularWar") {
+            meta.appendChild(buildHeadMetric("In war", mainPlayers.length, "primary", "⚔"));
+            meta.appendChild(buildHeadMetric("Out of war", subPlayers.length, "secondary", "⬡"));
+        } else {
+            meta.appendChild(buildHeadMetric("Players", mainPlayers.length + subPlayers.length, "primary", "⬡"));
         }
         if (currentWarPresentation) {
             if (currentWarPresentation.countdownTargetAt) {
@@ -8103,87 +7812,38 @@
             aggregateNotice.appendChild(el("div", "roster-data-warning__text", regularWarAggregateStatusMessage));
             card.appendChild(aggregateNotice);
         }
-        if (!hideSuggestions && trackingMode === "cwl" && !prepActive) {
-            const suggestionBanner = renderRosterSuggestionBanner(roster, suggestionModel);
-            if (suggestionBanner) card.appendChild(suggestionBanner);
-        }
+        const sectionOptions = {
+            trackingMode,
+            rosterId: roster.id,
+            rosterTitle: roster.title,
+            roster,
+            cwlStats: cwlStatsData,
+            regularWarStats: regularWarData,
+            warPerformance: roster.warPerformance,
+            data: rosterData,
+        };
         if (trackingMode === "regularWar") {
             if (showEmptySections || mainPlayers.length) {
-                card.appendChild(renderRosterSection("In war", mainPlayers, {
-                    role: "main",
-                    trackingMode,
-                    rosterId: roster.id,
-                    rosterTitle: roster.title,
-                    roster: roster,
-                    cwlStats: roster && roster.cwlStats,
-                    regularWarStats: roster && roster.regularWar,
-                    warPerformance: roster && roster.warPerformance,
-                    suggestionModel,
-                    hideSuggestions,
-                    data: rosterData,
-                }));
+                card.appendChild(renderRosterSection("In war", getRosterSectionEntries(mainPlayers, "main"), sectionOptions));
             }
             if (showEmptySections || subPlayers.length) {
-                card.appendChild(renderRosterSection("Out of war", subPlayers, {
-                    role: "sub",
-                    trackingMode,
-                    rosterId: roster.id,
-                    rosterTitle: roster.title,
-                    roster: roster,
-                    cwlStats: roster && roster.cwlStats,
-                    regularWarStats: roster && roster.regularWar,
-                    warPerformance: roster && roster.warPerformance,
-                    suggestionModel,
-                    hideSuggestions,
-                    data: rosterData,
-                }));
+                card.appendChild(renderRosterSection("Out of war", getRosterSectionEntries(subPlayers, "sub"), sectionOptions));
             }
             if (showEmptySections || missingPlayers.length) {
                 card.appendChild(renderCollapsibleMissingRosterSection("Temporarily missing", missingPlayers, {
-                    role: "missing",
-                    trackingMode,
-                    rosterId: roster.id,
-                    rosterTitle: roster.title,
-                    roster: roster,
-                    cwlStats: roster && roster.cwlStats,
-                    regularWarStats: roster && roster.regularWar,
-                    warPerformance: roster && roster.warPerformance,
-                    suggestionModel,
-                    hideSuggestions,
-                    data: rosterData,
+                    ...sectionOptions,
                     defaultExpanded: expandMissingByDefault,
                 }));
             }
         } else {
-            if (showEmptySections || mainPlayers.length) {
-                card.appendChild(renderRosterSection(prepActive ? "Assigned to this roster" : "Main", mainPlayers, {
-                    role: "main",
-                    trackingMode,
-                    rosterId: roster.id,
-                    rosterTitle: roster.title,
-                    roster: roster,
-                    cwlStats: roster && roster.cwlStats,
-                    regularWarStats: roster && roster.regularWar,
-                    warPerformance: roster && roster.warPerformance,
-                    suggestionModel,
-                    hideSuggestions,
-                    data: rosterData,
-                }));
-            }
-            if (showEmptySections || subPlayers.length) {
-                card.appendChild(renderRosterSection(prepActive ? "Bench" : "Subs", subPlayers, {
-                    role: "sub",
-                    trackingMode,
-                    rosterId: roster.id,
-                    rosterTitle: roster.title,
-                    roster: roster,
-                    cwlStats: roster && roster.cwlStats,
-                    regularWarStats: roster && roster.regularWar,
-                    warPerformance: roster && roster.warPerformance,
-                    suggestionModel,
-                    hideSuggestions,
-                    data: rosterData,
-                }));
+            const entries = getRosterSectionEntries(mainPlayers, "main")
+                .concat(getRosterSectionEntries(subPlayers, "sub"));
+            if (showEmptySections || entries.length) {
+                entries.sort(({ player: left }, { player: right }) =>
+                    toStr(left && left.name).trim().localeCompare(toStr(right && right.name).trim()) ||
+                    normalizeClanTag(left && left.tag).localeCompare(normalizeClanTag(right && right.tag))
+                );
+                card.appendChild(renderRosterSection("Players", entries, sectionOptions));
             }
             // Missing CWL records stay out of the published roster itself. In
             // admin preview only, expose the lossless reserve so a returning
@@ -8191,23 +7851,9 @@
             if (
                 prepActive &&
                 missingPlayers.length > 0 &&
-                typeof window !== "undefined" &&
-                window.ROSTER_ADMIN_MODE
+                isAdminMode
             ) {
-                card.appendChild(renderCollapsibleMissingRosterSection("Missing reserve (excluded from build)", missingPlayers, {
-                    role: "missing",
-                    trackingMode,
-                    rosterId: roster.id,
-                    rosterTitle: roster.title,
-                    roster: roster,
-                    cwlStats: roster && roster.cwlStats,
-                    regularWarStats: roster && roster.regularWar,
-                    warPerformance: roster && roster.warPerformance,
-                    suggestionModel,
-                    hideSuggestions,
-                    data: rosterData,
-                    defaultExpanded: false,
-                }));
+                card.appendChild(renderCollapsibleMissingRosterSection("Missing reserve (excluded from build)", missingPlayers, sectionOptions));
             }
         }
 
@@ -10059,7 +9705,6 @@
         if (!target) return;
         const data = dataRaw && typeof dataRaw === "object" ? dataRaw : {};
         const canonicalRosters = Array.isArray(data.rosters) ? data.rosters : getOrderedRostersFromData(data);
-        const isAdminMode = typeof window !== "undefined" && !!window.ROSTER_ADMIN_MODE;
         const displayBundle = buildRosterDisplayBundle(canonicalRosters, {
             useProjection: true,
             playerWarPerformance: data.playerWarPerformance,
@@ -10070,7 +9715,6 @@
         const rawQuery = searchInput ? toStr(searchInput.value) : "";
         const filtered = filterRostersByQuery(allRosters, rawQuery);
         const isSearchMode = !!filtered.query;
-        const hideSuggestions = isSearchMode && !isAdminMode;
 
         const navigatorModels = buildRosterNavigatorModels(filtered.rosters);
         const rosterCards = [];
@@ -10078,7 +9722,6 @@
         for (let i = 0; i < filtered.rosters.length; i++) {
             const card = renderRosterCard(filtered.rosters[i], {
                 showEmptySections: !isSearchMode,
-                hideSuggestions: hideSuggestions,
                 expandMissingByDefault: isSearchMode,
                 data: data,
             });

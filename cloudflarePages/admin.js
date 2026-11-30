@@ -27,9 +27,6 @@
     pendingPublish: null,
     bulkRefreshBusy: false,
     rosterStatusByRoster: {},
-    benchMarksByRoster: {},
-    swapInMarksByRoster: {},
-    suggestionNotesByRoster: {},
     lastCwlPreferenceApplyPlan: null,
     lastCwlPrepDistributionPlan: null,
     pendingProfileReopen: null,
@@ -3475,24 +3472,6 @@
     return cloneJson(state.lastRosterData);
   };
 
-  // Find roster player by tag.
-  const findRosterPlayerByTag = (rosterIdRaw, tagRaw) => {
-    const roster = getRosterById(rosterIdRaw);
-    const tag = normalizeTag(tagRaw);
-    if (!roster || !tag) return null;
-    ensureRosterArrays(roster);
-    return roster.main.concat(roster.subs, roster.missing).find((player) => normalizeTag(player && player.tag) === tag) || null;
-  };
-
-  // Format player display label.
-  const formatPlayerDisplayLabel = (rosterIdRaw, tagRaw) => {
-    const tag = normalizeTag(tagRaw);
-    if (!tag) return "";
-    const player = findRosterPlayerByTag(rosterIdRaw, tag);
-    const name = toStr(player && player.name).trim();
-    return name ? (name + " (" + tag + ")") : tag;
-  };
-
   // Format roster display label.
   const formatRosterDisplayLabel = (rosterIdRaw) => {
     const rosterId = toStr(rosterIdRaw).trim();
@@ -3515,81 +3494,6 @@
       const normalized = normalizeTag(input && input.value);
       input.value = normalized;
       roster.connectedClanTag = normalized;
-    }
-  };
-
-  // Apply suggestion tags to state.
-  const applySuggestionTagsToState_ = (rosterIdRaw, benchTagsRaw, swapInTagsRaw, pairsRaw) => {
-    const rosterId = toStr(rosterIdRaw).trim();
-    if (!rosterId) {
-      return;
-    }
-
-    const benchTags = Array.isArray(benchTagsRaw) ? benchTagsRaw : [];
-    const swapInTags = Array.isArray(swapInTagsRaw) ? swapInTagsRaw : [];
-    const pairs = Array.isArray(pairsRaw) ? pairsRaw : [];
-    const nextBenchMarks = {};
-    const nextSwapInMarks = {};
-    const nextSuggestionNotes = {};
-
-    for (const tag of benchTags) {
-      const normalizedTag = normalizeTag(tag);
-      if (!normalizedTag) continue;
-      nextBenchMarks[normalizedTag] = true;
-    }
-    for (const tag of swapInTags) {
-      const normalizedTag = normalizeTag(tag);
-      if (!normalizedTag) continue;
-      nextSwapInMarks[normalizedTag] = true;
-    }
-    for (const pair of pairs) {
-      const outTag = normalizeTag(pair && pair.outTag);
-      const inTag = normalizeTag(pair && pair.inTag);
-      const reasonText = toStr(pair && pair.reasonText).trim();
-      if (!outTag || !inTag || !reasonText) continue;
-      const outLabel = formatPlayerDisplayLabel(rosterId, outTag);
-      const inLabel = formatPlayerDisplayLabel(rosterId, inTag);
-      nextSuggestionNotes[outTag] = "swap with " + inLabel + ": " + reasonText;
-      nextSuggestionNotes[inTag] = "swap with " + outLabel + ": " + reasonText;
-    }
-
-    if (Object.keys(nextBenchMarks).length) {
-      state.benchMarksByRoster[rosterId] = nextBenchMarks;
-    } else {
-      delete state.benchMarksByRoster[rosterId];
-    }
-    if (Object.keys(nextSwapInMarks).length) {
-      state.swapInMarksByRoster[rosterId] = nextSwapInMarks;
-    } else {
-      delete state.swapInMarksByRoster[rosterId];
-    }
-    if (Object.keys(nextSuggestionNotes).length) {
-      state.suggestionNotesByRoster[rosterId] = nextSuggestionNotes;
-    } else {
-      delete state.suggestionNotesByRoster[rosterId];
-    }
-  };
-
-  // Sync suggestion state from roster data.
-  const syncSuggestionStateFromRosterData_ = () => {
-    state.benchMarksByRoster = {};
-    state.swapInMarksByRoster = {};
-    state.suggestionNotesByRoster = {};
-
-    const rosters = getRosters();
-    for (const roster of rosters) {
-      const rosterId = toStr(roster && roster.id).trim();
-      if (!rosterId) continue;
-      if (getRosterTrackingMode(roster) !== "cwl") continue;
-      if (isCwlPreparationActiveLocal_(roster)) continue;
-      const suggestions = roster && typeof roster === "object" ? roster.benchSuggestions : null;
-      if (!suggestions || typeof suggestions !== "object") continue;
-      applySuggestionTagsToState_(
-        rosterId,
-        suggestions.benchTags,
-        suggestions.swapInTags,
-        suggestions.pairs
-      );
     }
   };
 
@@ -4516,7 +4420,6 @@
       beforeMissingTags.join("|") !== afterMissingTags.join("|");
     if (changed) {
       clearSavedBenchSuggestionsForRoster_(toStr(rosterSafe.id).trim());
-      clearSuggestionMarksForRoster_(toStr(rosterSafe.id).trim());
     }
 
     return {
@@ -4674,127 +4577,6 @@
     for (const roster of rosters) reindexRoster(roster);
   };
 
-  // Prune bench marks.
-  const pruneBenchMarks_ = () => {
-    const rosters = getRosters();
-    if (!rosters.length) {
-      state.benchMarksByRoster = {};
-      state.swapInMarksByRoster = {};
-      state.suggestionNotesByRoster = {};
-      return;
-    }
-
-    const nextMarksByRoster = {};
-    const nextSwapInMarksByRoster = {};
-    const nextSuggestionNotesByRoster = {};
-    for (const roster of rosters) {
-      const rosterId = toStr(roster && roster.id).trim();
-      if (!rosterId) continue;
-
-      ensureRosterArrays(roster);
-      const tagSet = {};
-      for (const player of roster.main.concat(roster.subs, roster.missing)) {
-        const tag = normalizeTag(player && player.tag);
-        if (!tag) continue;
-        tagSet[tag] = true;
-      }
-
-      // Prune tag map.
-      const pruneTagMap = (source) => {
-        const kept = {};
-        const map = source && typeof source === "object" ? source : {};
-        for (const tag of Object.keys(map)) {
-          const normalizedTag = normalizeTag(tag);
-          if (!normalizedTag || !tagSet[normalizedTag]) continue;
-          kept[normalizedTag] = true;
-        }
-        return kept;
-      };
-
-      const benchKept = pruneTagMap(state.benchMarksByRoster[rosterId]);
-      const swapInKept = pruneTagMap(state.swapInMarksByRoster[rosterId]);
-      const notesSource = state.suggestionNotesByRoster[rosterId];
-      const noteKept = {};
-      if (notesSource && typeof notesSource === "object") {
-        for (const tag of Object.keys(notesSource)) {
-          const normalizedTag = normalizeTag(tag);
-          if (!normalizedTag || !tagSet[normalizedTag]) continue;
-          const noteText = toStr(notesSource[tag]).trim();
-          if (!noteText) continue;
-          noteKept[normalizedTag] = noteText;
-        }
-      }
-
-      if (Object.keys(benchKept).length) nextMarksByRoster[rosterId] = benchKept;
-      if (Object.keys(swapInKept).length) nextSwapInMarksByRoster[rosterId] = swapInKept;
-      if (Object.keys(noteKept).length) nextSuggestionNotesByRoster[rosterId] = noteKept;
-    }
-
-    state.benchMarksByRoster = nextMarksByRoster;
-    state.swapInMarksByRoster = nextSwapInMarksByRoster;
-    state.suggestionNotesByRoster = nextSuggestionNotesByRoster;
-  };
-
-  // Apply bench marks.
-  const applyBenchMarks_ = () => {
-    pruneBenchMarks_();
-
-    const players = Array.from(document.querySelectorAll(".player[data-roster-id]"));
-    for (const playerNode of players) {
-      playerNode.classList.remove("suggest-bench");
-      playerNode.classList.remove("suggest-in");
-      const noteNode = playerNode.querySelector(".player-suggest-note");
-      if (noteNode) noteNode.remove();
-    }
-
-    for (const playerNode of players) {
-      const rosterId = toStr(playerNode && playerNode.dataset && playerNode.dataset.rosterId).trim();
-      const tag = normalizeTag(playerNode && playerNode.dataset && playerNode.dataset.tag);
-      if (!rosterId || !tag) continue;
-      const roster = getRosterById(rosterId);
-      if (getRosterTrackingMode(roster) !== "cwl") continue;
-      if (isCwlPreparationActiveLocal_(roster)) continue;
-      if (state.benchMarksByRoster[rosterId] && state.benchMarksByRoster[rosterId][tag]) {
-        playerNode.classList.add("suggest-bench");
-      }
-      if (state.swapInMarksByRoster[rosterId] && state.swapInMarksByRoster[rosterId][tag]) {
-        playerNode.classList.add("suggest-in");
-      }
-
-      const suggestionText = toStr(
-        state.suggestionNotesByRoster[rosterId] && state.suggestionNotesByRoster[rosterId][tag]
-      ).trim();
-      if (!suggestionText) continue;
-
-      const noteNode = document.createElement("div");
-      noteNode.className = "player-suggest-note";
-      noteNode.textContent = suggestionText;
-
-      const actionsNode = playerNode.querySelector(".player-admin-actions");
-      if (actionsNode && actionsNode.parentNode === playerNode) {
-        playerNode.insertBefore(noteNode, actionsNode);
-      } else {
-        playerNode.appendChild(noteNode);
-      }
-    }
-  };
-
-  // Clear suggestion marks.
-  const clearSuggestionMarks_ = () => {
-    state.benchMarksByRoster = {};
-    state.swapInMarksByRoster = {};
-    state.suggestionNotesByRoster = {};
-  };
-
-  // Clear suggestion marks for roster.
-  const clearSuggestionMarksForRoster_ = (rosterIdRaw) => {
-    const rosterId = toStr(rosterIdRaw).trim();
-    if (!rosterId) return;
-    delete state.benchMarksByRoster[rosterId];
-    delete state.swapInMarksByRoster[rosterId];
-    delete state.suggestionNotesByRoster[rosterId];
-  };
-
   // Render preview from state.
   const renderPreviewFromState = () => {
     if (!window.renderRosterData) return;
@@ -4807,11 +4589,9 @@
       refreshCwlPrepDistributionUi_();
       renderConnectedRostersTable();
       renderImportUi();
-      applyBenchMarks_();
       return;
     }
     normalizeRosterOrderInData_(state.lastRosterData);
-    syncSuggestionStateFromRosterData_();
     window.renderRosterData(state.lastRosterData);
     refreshAddPreviewRosterUi();
     refreshAddPlayerUi();
@@ -4820,7 +4600,6 @@
     refreshCwlPrepDistributionUi_();
     renderConnectedRostersTable();
     renderImportUi();
-    applyBenchMarks_();
   };
 
   // Mark report stale.
@@ -4839,7 +4618,6 @@
     reconcileAllActiveCwlPreparationAssignmentsLocal_();
     normalizeAllRosterPublicLineupProjectionsLocal_();
     clearSavedBenchSuggestionsFromPreview_();
-    clearSuggestionMarks_();
     clearCwlPreferenceApplySummary_();
     clearCwlPrepDistributionSummary_();
     renderPreviewFromState();
@@ -4954,7 +4732,6 @@
       }
       roster.cwlPreparation = prep;
       clearSavedBenchSuggestionsForRoster_(rosterId);
-      clearSuggestionMarksForRoster_(rosterId);
       applyCwlPreparationRebalanceLocal_(roster, { enforceLockedInLimit: true, recordAppliedAt: false });
     } else {
       prep.enabled = false;
@@ -5906,7 +5683,6 @@
 
     const removedRoster = rosters.splice(rosterIndex, 1)[0] || {};
     delete state.rosterStatusByRoster[rosterId];
-    clearSuggestionMarksForRoster_(rosterId);
 
     const rosterTitle = toStr(removedRoster.title).trim();
     const rosterLabel = rosterTitle ? (rosterTitle + " (" + rosterId + ")") : rosterId;
@@ -6194,11 +5970,6 @@
       return pill;
     };
     if (trackingMode === "cwl") {
-      const prepLockState = prepActive && roster && roster.cwlPreparation && roster.cwlPreparation.lockStateByTag && typeof roster.cwlPreparation.lockStateByTag === "object"
-        ? toStr(roster.cwlPreparation.lockStateByTag[playerTag]).trim()
-        : "";
-      if (prepActive && prepLockState === "lockedIn") addSummaryPill("prep In");
-      if (prepActive && prepLockState === "lockedOut") addSummaryPill("prep Out");
       if (prepActive && playerRole === "missing") addSummaryPill("reserve");
       const clanAbsentTagSet = prepActive && roster && roster.cwlPreparation && roster.cwlPreparation.clanAbsentTagSet && typeof roster.cwlPreparation.clanAbsentTagSet === "object"
         ? roster.cwlPreparation.clanAbsentTagSet
@@ -7203,7 +6974,6 @@
         reindexAllRosters();
         reconcileAllActiveCwlPreparationAssignmentsLocal_();
         normalizeAllRosterPublicLineupProjectionsLocal_();
-        clearSuggestionMarks_();
       }
       renderPreviewFromState();
       markPreviewDirty_();
@@ -7803,7 +7573,6 @@
     reindexAllRosters();
     reconcileAllActiveCwlPreparationAssignmentsLocal_();
     normalizeAllRosterPublicLineupProjectionsLocal_();
-    clearSuggestionMarks_();
     syncPublicConfigEditorFromState_({ preserveStatus: true });
     renderPreviewFromState();
     notifyRosterDataChanged_();
@@ -8178,8 +7947,8 @@
       const clearBtn = document.createElement("button");
       clearBtn.type = "button";
       clearBtn.className = "clan-sync-btn secondary";
-      clearBtn.textContent = "Clear marks";
-      clearBtn.title = "Clear saved bench and swap marks";
+      clearBtn.textContent = "Clear suggestions";
+      clearBtn.title = "Clear saved roster suggestions";
 
       actions.appendChild(testBtn);
       actions.appendChild(clearBtn);
@@ -8281,7 +8050,6 @@
           r.trackingMode = nextMode;
           ensureRosterArrays(r);
           clearSavedBenchSuggestionsForRoster_(rosterId);
-          clearSuggestionMarksForRoster_(rosterId);
           if (nextMode === "cwl") {
             const prep = getRosterCwlPreparationLocal_(r, { keepWhenEmpty: true, enforceLockedInLimit: true });
             if (prep && prep.enabled) {
@@ -8351,10 +8119,9 @@
 
       clearBtn.onclick = () => {
         clearSavedBenchSuggestionsForRoster_(rosterId);
-        clearSuggestionMarksForRoster_(rosterId);
         renderPreviewFromState();
         markPreviewDirty_();
-        markReportStale("Rosters changed after clearing marks. Re-run compare with rosters.");
+        markReportStale("Rosters changed after clearing suggestions. Re-run compare with rosters.");
         setRowStatus("saved suggestions cleared", false);
       };
 
@@ -8371,7 +8138,6 @@
     refreshCwlPrepDistributionUi_();
     renderConnectedRostersTable();
     renderImportUi();
-    applyBenchMarks_();
   };
 
   // Handle run refresh all.
@@ -8396,7 +8162,6 @@
       throw new Error("No rosters are loaded.");
     }
 
-    clearSuggestionMarks_();
     state.bulkRefreshBusy = true;
     syncPublishButtonAvailability_();
     syncLoadActiveButtonAvailability_();
@@ -8507,9 +8272,6 @@
     }
     normalizeRosterOrderInData_(state.lastRosterData);
     clearRosterStatuses();
-    state.benchMarksByRoster = {};
-    state.swapInMarksByRoster = {};
-    state.suggestionNotesByRoster = {};
     clearCwlPreferenceApplySummary_();
     clearCwlPrepDistributionSummary_();
     reindexAllRosters();
@@ -8676,7 +8438,6 @@
       state.cwlLeagueSignupsAvailable = false;
       state.cwlLeagueSignupsError = "";
       clearRosterStatuses();
-      clearSuggestionMarks_();
       renderPreviewFromState();
       syncPublishButtonAvailability_();
       syncLoadActiveButtonAvailability_();

@@ -9,25 +9,93 @@ const styleStart = stylesCode.indexOf("/* Public roster player rows: dense warm-
 const styleEnd = stylesCode.indexOf("/* TURTLE public Home redesign", styleStart);
 const playerCardStyles = stylesCode.slice(styleStart, styleEnd);
 
-const loadAttackTileInternals = () => {
+const loadRosterCardInternals = (window = {}) => {
   const makeElement = (tagName) => ({
-    tagName, children: [], attributes: {},
+    tagName, children: [], attributes: {}, dataset: {}, className: "",
+    get childNodes() { return this.children; },
+    get classList() {
+      return {
+        add: (name) => { this.className += " " + name; },
+        toggle: (name, enabled) => {
+          if (enabled) this.className += " " + name;
+        },
+      };
+    },
+    addEventListener() {},
     setAttribute(name, value) { this.attributes[name] = value; },
     appendChild(child) { this.children.push(child); return child; },
   });
   const context = {
-    window: {}, console, setTimeout, clearTimeout,
-    document: { createElement: makeElement, createElementNS: (_namespace, name) => makeElement(name) },
+    window, console, setTimeout, clearTimeout,
+    document: {
+      createElement: makeElement,
+      createElementNS: (_namespace, name) => makeElement(name),
+      createDocumentFragment: () => makeElement("#fragment"),
+    },
   };
   const marker = '    markBootTiming("shell-boot-start");';
   assert.ok(clientCode.includes(marker));
-  vm.runInNewContext(clientCode.replace(marker,
-    "    window.tiles = { getPlayerCwlAttackDays, renderPlayerCwlAttackDays }; return;\n" + marker), context);
-  return context.window.tiles;
+  vm.runInNewContext(clientCode.replace(marker, `
+    window.rosterCardInternals = {
+        filterRostersByQuery, getPlayerCwlAttackDays, renderPlayerCwlAttackDays, renderRosterCard,
+        renderProfile(context) {
+            profileState.bodyEl = {};
+            renderProfileContent(context, { player: context.player }, "ready");
+            return profileState.bodyEl.innerHTML;
+        },
+    };
+    return;
+    ${marker}
+  `), context);
+  return window.rosterCardInternals;
 };
 
+const getNodes = (node) => [node, ...node.children.flatMap(getNodes)];
+
+test("CWL roster and search show one alphabetical player list and one count in both frontends", () => {
+  const roster = {
+    id: "turtle",
+    title: "Turtle",
+    main: [{ tag: "#P0L", name: "Zulu" }, { tag: "#R0L", name: "Bravo" }],
+    subs: [{ tag: "#Y0L", name: "Alpha" }],
+    benchSuggestions: { benchTags: ["#P0L"], swapInTags: ["#Y0L"] },
+  };
+  for (const adminMode of [false, true]) {
+    const adminRoles = [];
+    const { filterRostersByQuery, renderRosterCard } = loadRosterCardInternals({
+      ROSTER_ADMIN_MODE: adminMode,
+      ROSTER_PLAYER_ACTION_BUILDER: adminMode ? ({ role, index }) => { adminRoles.push([role, index]); } : undefined,
+    });
+    for (const enabled of [false, true]) {
+      const prepRoster = { ...roster, cwlPreparation: { enabled, rosterSize: 15 } };
+      const nodes = getNodes(renderRosterCard(prepRoster));
+      assert.deepEqual(nodes.filter((node) => node.tagName === "h3").map((node) => node.textContent), ["Players"]);
+      assert.deepEqual(nodes.filter((node) => node.className === "player-name").map((node) => node.textContent), ["Alpha", "Bravo", "Zulu"]);
+      assert.deepEqual(nodes.filter((node) => node.className === "roster-head-metric__value").map((node) => node.textContent), ["3"]);
+      assert.ok(nodes.every((node) => !/suggest-bench|suggest-in|roster-suggestion-banner/.test(node.className)));
+      if (adminMode) assert.deepEqual(adminRoles.splice(0), [["sub", 0], ["main", 1], ["main", 0]]);
+
+      const [matchedRoster] = filterRostersByQuery([prepRoster], "alpha").rosters;
+      const matchedNodes = getNodes(renderRosterCard(matchedRoster, { showEmptySections: false }));
+      assert.deepEqual(matchedNodes.filter((node) => node.className === "player-name").map((node) => node.textContent), ["Alpha"]);
+      assert.deepEqual(matchedNodes.filter((node) => node.className === "roster-head-metric__value").map((node) => node.textContent), ["1"]);
+      adminRoles.length = 0;
+    }
+  }
+});
+
+test("CWL profiles show the roster name regardless of the internal player role", () => {
+  const { renderProfile } = loadRosterCardInternals();
+  const context = { trackingMode: "cwl", rosterTitle: "Turtle", player: { tag: "#P0L", name: "Alpha" } };
+  const main = renderProfile({ ...context, role: "main", player: { ...context.player, slot: 1 } });
+  const sub = renderProfile({ ...context, role: "sub" });
+  assert.equal(main, sub);
+  assert.match(main, />Turtle</);
+  assert.doesNotMatch(main, /Roster status|Suggestion status/);
+});
+
 test("a two-star first day renders seven tiles, three stars each and six grey days", () => {
-  const { renderPlayerCwlAttackDays } = loadAttackTileInternals();
+  const { renderPlayerCwlAttackDays } = loadRosterCardInternals();
   const strip = renderPlayerCwlAttackDays({ attackDays: [
     { roundIndex: 0, state: "warended", starsByTag: { "#P0L": 2 } },
   ] }, "#p0l");
@@ -44,7 +112,7 @@ test("a two-star first day renders seven tiles, three stars each and six grey da
 });
 
 test("league day positions distinguish zero stars, missed attacks, bench, preparation and pending", () => {
-  const { getPlayerCwlAttackDays } = loadAttackTileInternals();
+  const { getPlayerCwlAttackDays } = loadRosterCardInternals();
   const days = getPlayerCwlAttackDays({ attackDays: [
     { roundIndex: 0, state: "warended", starsByTag: { "#P0L": 0 } },
     { roundIndex: 1, state: "warended", starsByTag: { "#P0L": -1 } },
@@ -63,7 +131,7 @@ test("league day positions distinguish zero stars, missed attacks, bench, prepar
 });
 
 test("recovers missing lineup slots only from matching war results and authoritative lineup evidence", () => {
-  const { getPlayerCwlAttackDays } = loadAttackTileInternals();
+  const { getPlayerCwlAttackDays } = loadRosterCardInternals();
   const stats = {
     byTag: { "#P0L": { attackResults: [
       { warId: "#WAR1", missed: true, stars: 0 },
@@ -78,7 +146,7 @@ test("recovers missing lineup slots only from matching war results and authorita
     ],
     reminderWar: { mode: "cwl", complete: true, authoritative: true, warId: "#WAR3", byTag: { "#P0L": { attacksRemaining: 1 } } },
   };
-  assert.deepEqual(Array.from(getPlayerCwlAttackDays(stats, "#P0L").slice(0, 4), day => day.state), ["missed", "attacked", "pending", "benched"]);
+  assert.deepEqual(Array.from(getPlayerCwlAttackDays(stats, "#P0L").slice(0, 4), day => day.state), ["missed", "attacked", "pending", "upcoming"]);
   stats.reminderWar.authoritative = false;
   assert.equal(getPlayerCwlAttackDays(stats, "#P0L")[2].state, "benched");
 });
