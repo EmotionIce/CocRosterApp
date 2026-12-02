@@ -2548,7 +2548,7 @@ test("direct current CWL signup reports unresolved target before existing partic
 test("direct current push and resolved CWL seasonal signups use the optimized mutation contract", () => {
   const backend = installMemoryFirebase(loadBackend());
   backend.reconcileCurrentSeasonEvents({ manualSeason: seasonFixture }, "secret");
-  backend.readActiveRosterSnapshot_ = () => ({ rosterData: buildSeasonEventRosterData(), text: "" });
+  backend.readActiveRosterSnapshot_ = () => ({ rosterData: buildCwlLeagueSignupRosterData(), text: "" });
   const publications = [];
   backend.enqueueCloudflareSeasonEventPublication_ = (eventId, reason, options) => {
     publications.push({ eventId, reason, options: clone(options || {}) });
@@ -3976,7 +3976,7 @@ test("season-event publication enqueueing happens only after the participant loc
 
 test("CWL participant mutations enqueue the participant-projected aggregate immediately", () => {
   const backend = installMemoryFirebase(loadBackend());
-  const rosterData = buildSeasonEventRosterData();
+  const rosterData = buildCwlLeagueSignupRosterData();
   backend.readActiveRosterSnapshot_ = () => ({ rosterData, text: "" });
   backend.writeSeasonEventFirebasePayload_(backend.buildSeasonEventByIdPath_("cwl-live"), "PUT", {
     eventId: "cwl-live",
@@ -3994,7 +3994,7 @@ test("CWL participant mutations enqueue the participant-projected aggregate imme
         resolved: true,
         status: "resolved",
         rosterId: "main",
-        clanTag: "#CLAN",
+        clanTag: "#2LUCULP",
         leagueName: "Champion I",
         eligibleAccountTags: ["#2LUCULP"],
       },
@@ -5931,7 +5931,8 @@ test("CWL signup validation rejects outside target accounts before and inside th
     participantsByDiscordId: {},
     participantsByTag: {},
   };
-  const activeData = buildSeasonEventRosterData();
+  const activeData = buildCwlLeagueSignupRosterData();
+  activeData.rosters[1].main.push({ slot: 1, name: "Bravo", tag: "#9PYLQG", th: 15, notes: [] });
   activeData.playerMetrics.byTag["#9PYLQG"].identity.discordId = "111";
   activeData.playerMetrics.byTag["#9PYLQG"].identity.discordUsername = "alpha";
   backend.readActiveRosterSnapshot_ = () => ({ rosterData: activeData });
@@ -5970,6 +5971,89 @@ test("CWL signup validation rejects outside target accounts before and inside th
   backend.withSeasonEventParticipantWriteLock_ = originalLock;
 
   assert.equal(locked.status, "player-tag-outside-event-roster");
+});
+
+test("CWL presignup uses the published roster and retains a unique legacy link alongside ID links", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const rosterData = buildCwlLeagueSignupRosterData();
+  const main = rosterData.rosters[0];
+  const legacyAccount = main.main.pop();
+  legacyAccount.discord = "bravo";
+  main.subs.push(legacyAccount);
+  rosterData.rosters[1].main.push({ slot: 1, name: "Bravo", tag: "#9PYLQG", th: 15, notes: [] });
+  const legacyIdentity = rosterData.playerMetrics.byTag["#2LUCULP"].identity;
+  delete legacyIdentity.discordId;
+  legacyIdentity.discordUsername = "bravo";
+  backend.writeActiveRosterVersionShards_("cwl-signup-current", backend.validateRosterData_(rosterData), { publish: true });
+
+  const event = backend.buildDefaultCwlSeasonEvent_();
+  event.startsAt = "2099-12-03T08:00:00.000Z";
+  event.endsAt = "2099-12-10T08:00:00.000Z";
+  event.cwl.target = {
+    resolved: true, selectionMode: "explicit", rosterId: "main", clanTag: "#2LUCULP",
+    eligibleAccountTags: ["#9PYLQG"],
+  };
+  const path = backend.buildSeasonEventByIdPath_(event.eventId);
+  backend.writeSeasonEventFirebasePayload_(path, "PUT", event);
+  const payload = { eventId: event.eventId, eventType: "cwl", discordUser: { id: "222", username: "bravo" } };
+
+  const context = backend.getSeasonEventMutationContext(payload, "secret");
+  assert.equal(context.signupStatus, "open");
+  assert.deepEqual(Array.from(context.eligibleAccounts, ({ tag, matchType }) => [tag, matchType]), [["#2LUCULP", "discordUsername"]]);
+  assert.deepEqual(Array.from(backend.readSeasonEventById_(event.eventId).cwl.target.eligibleAccountTags), ["#9PYLQG"]);
+  const refreshTarget = backend.applyCwlSeasonEventTargetResolution_(event, { rosters: [] }, { rosterVersionId: "cwl-signup-current" });
+  assert.deepEqual(Array.from(refreshTarget.target.eligibleAccountTags), ["#2LUCULP"]);
+  const wrongRoster = backend.registerSeasonEventSignup({ ...payload, playerTags: ["#9PYLQG"] }, "secret");
+  assert.equal(wrongRoster.status, "player-tag-outside-event-roster");
+  const accepted = backend.registerSeasonEventSignup(payload, "secret");
+  assert.equal(accepted.status, "signed-up");
+  assert.equal(accepted.event.accountCount, 1);
+  assert.deepEqual(Array.from(backend.readSeasonEventById_(event.eventId).cwl.target.eligibleAccountTags), ["#2LUCULP"]);
+  assert.equal(backend.readSeasonEventById_(event.eventId).participantsByTag["#2LUCULP"].discordId, "222");
+
+  const movedRoster = buildCwlLeagueSignupRosterData();
+  movedRoster.rosters[0].missing = movedRoster.rosters[0].main.splice(0);
+  movedRoster.playerMetrics.byTag["#2LUCULP"].identity.discordId = "222";
+  const originalLock = backend.withSeasonEventParticipantWriteLock_;
+  backend.withSeasonEventParticipantWriteLock_ = (callback) => {
+    backend.writeActiveRosterVersionShards_("cwl-signup-moved", backend.validateRosterData_(movedRoster), { publish: true });
+    return originalLock(callback);
+  };
+  const moved = backend.updateSeasonEventParticipantAccounts({ ...payload, playerTags: ["#2LUCULP"] }, "secret");
+  assert.equal(moved.status, "accounts-outside-event-roster");
+});
+
+test("CWL signup closes at the deadline even if a request was queued before it", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const rosterData = buildCwlLeagueSignupRosterData();
+  backend.readActiveRosterSnapshot_ = () => ({ rosterData });
+  const event = backend.buildDefaultCwlSeasonEvent_();
+  event.startsAt = "2026-12-03T08:00:00.000Z";
+  event.endsAt = "2026-12-10T08:00:00.000Z";
+  event.cwl.target = { resolved: true, selectionMode: "explicit", rosterId: "main", clanTag: "#2LUCULP", eligibleAccountTags: ["#2LUCULP"] };
+  backend.writeSeasonEventFirebasePayload_(backend.buildSeasonEventByIdPath_(event.eventId), "PUT", event);
+  const payload = { eventId: event.eventId, discordUser: { id: "111", username: "alpha" } };
+  assert.equal(backend.checkSeasonEventSignupAvailability_(event, "2026-12-02T08:00:00.000Z"), "");
+  assert.equal(backend.checkSeasonEventSignupAvailability_({ ...event, signupsOpen: false }, "2026-12-02T08:00:00.000Z"), "signups-closed");
+  assert.equal(backend.checkSeasonEventSignupAvailability_({ ...event, type: "push" }, "2026-12-02T08:00:00.000Z"), "event-closed");
+  assert.equal(backend.checkSeasonEventSignupAvailability_({ ...event, cwlTrackingState: "finalizing" }, "2026-12-10T07:59:59.999Z"), "event-closed");
+  assert.equal(backend.checkSeasonEventSignupAvailability_({ ...event, cwlTrackingState: "completed", endsAt: "" }, "2026-12-10T07:59:59.999Z"), "event-closed");
+
+  const end = Date.parse(event.endsAt);
+  let now = end - 1;
+  backend.Date = class extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return now; }
+  };
+  const originalLock = backend.withSeasonEventParticipantWriteLock_;
+  backend.withSeasonEventParticipantWriteLock_ = (callback) => originalLock(() => {
+    now = end;
+    return callback();
+  });
+  assert.equal(backend.registerSeasonEventSignup(payload, "secret").status, "event-closed");
+  assert.equal(backend.updateSeasonEventParticipantAccounts({ ...payload, playerTags: ["#2LUCULP"] }, "secret").status, "event-closed");
+  assert.equal(backend.cancelSeasonEventSignup(payload, "secret").status, "event-closed");
+  assert.deepEqual(Object.keys(backend.readSeasonEventById_(event.eventId).participantsByDiscordId), []);
 });
 
 test("CWL unresolved targets wait while legacy completed targetless events remain readable", () => {

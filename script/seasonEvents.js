@@ -1366,20 +1366,6 @@ function buildCwlSeasonEventTargetFromCandidate_(candidateRaw, nowIsoRaw, source
 	});
 }
 
-function findCwlSeasonEventTargetRepairCandidate_(targetRaw, rosterDataRaw, optionsRaw) {
-	const target = sanitizeCwlSeasonEventTarget_(targetRaw);
-	if (!target.resolved) return null;
-	const candidates = buildCwlSeasonEventTargetCandidatesFromRosterData_(rosterDataRaw, optionsRaw);
-	let clanMatch = null;
-	for (let i = 0; i < candidates.length; i++) {
-		const candidate = sanitizeCwlSeasonEventTargetCandidate_(candidates[i]);
-		if (!candidate.eligibleAccountTags.length) continue;
-		if (candidate.rosterId === target.rosterId && candidate.clanTag === target.clanTag) return candidate;
-		if (!clanMatch && candidate.clanTag === target.clanTag) clanMatch = candidate;
-	}
-	return clanMatch;
-}
-
 function collectCwlSeasonEventSignedUpAccountTags_(eventRaw) {
 	const event = eventRaw && typeof eventRaw === "object" ? eventRaw : {};
 	const byDiscordId = event.participantsByDiscordId && typeof event.participantsByDiscordId === "object" ? event.participantsByDiscordId : {};
@@ -1398,23 +1384,6 @@ function collectCwlSeasonEventSignedUpAccountTags_(eventRaw) {
 		}
 	}
 	return out;
-}
-
-function shouldRepairCwlSeasonEventTargetEligibility_(eventRaw, targetRaw, candidateRaw) {
-	const target = sanitizeCwlSeasonEventTarget_(targetRaw);
-	const candidate = sanitizeCwlSeasonEventTargetCandidate_(candidateRaw);
-	if (!target.resolved || !candidate.eligibleAccountTags.length) return false;
-	if (!target.eligibleAccountTags.length) return true;
-	const targetSet = {};
-	for (let i = 0; i < target.eligibleAccountTags.length; i++) targetSet[target.eligibleAccountTags[i]] = true;
-	const candidateSet = {};
-	for (let i = 0; i < candidate.eligibleAccountTags.length; i++) candidateSet[candidate.eligibleAccountTags[i]] = true;
-	const signedUpTags = collectCwlSeasonEventSignedUpAccountTags_(eventRaw);
-	for (let i = 0; i < signedUpTags.length; i++) {
-		const tag = signedUpTags[i];
-		if (candidateSet[tag] && !targetSet[tag]) return true;
-	}
-	return false;
 }
 
 // Resolve the single roster target for a CWL event from current roster data.
@@ -1629,22 +1598,6 @@ function applyCwlSeasonEventTargetResolution_(eventRaw, rosterDataRaw, optionsRa
 			target = sanitizeCwlSeasonEventTarget_(Object.assign({}, currentTarget, { selectionMode: "explicit" }));
 			repairedTarget = true;
 		}
-		const eventState = normalizeCwlTrackingState_(event.cwlTrackingState) || "waiting";
-		const canSyncEligibility = event.signupsOpen === true && (eventState === "waiting" || eventState === "active");
-		const rosterCandidate = findCwlSeasonEventTargetRepairCandidate_(currentTarget, rosterDataRaw, {
-			nowIso: nowIso,
-			source: source,
-			fetchMissing: false,
-			allowUnresolvedLeague: true,
-		});
-		if (canSyncEligibility && rosterCandidate && rosterCandidate.rosterId === currentTarget.rosterId && rosterCandidate.clanTag === currentTarget.clanTag) {
-			const beforeEligible = JSON.stringify(currentTarget.eligibleAccountTags.slice().sort());
-			const afterEligible = JSON.stringify(rosterCandidate.eligibleAccountTags.slice().sort());
-			if (beforeEligible !== afterEligible) {
-				target = sanitizeCwlSeasonEventTarget_(Object.assign({}, target, { eligibleAccountTags: rosterCandidate.eligibleAccountTags }));
-				repairedTarget = true;
-			}
-		}
 		if (options.freshEvidence && currentTarget.evidenceStatus !== "authoritative") {
 			const verified = resolveCwlSeasonEventTargetFromRosterData_(rosterDataRaw, {
 				rosterId: currentTarget.selectionMode === "explicit" ? currentTarget.rosterId : "",
@@ -1670,6 +1623,15 @@ function applyCwlSeasonEventTargetResolution_(eventRaw, rosterDataRaw, optionsRa
 			} else if (verifiedTarget) {
 				status = "legacy-binding-needs-audited-repair";
 			}
+		}
+	}
+	if (target.resolved && event.signupsOpen === true && !checkCwlSeasonEventParticipantAvailability_(event, parseIsoToMs_(nowIso))) {
+		// Queued refreshes can carry roster membership captured before the active
+		// roster publish. Read the selected roster from the published generation.
+		const rosterTags = readCwlSeasonEventSignupRosterTags_(target, options.rosterVersionId, rosterDataRaw);
+		if (!sameCwlSeasonEventRosterTags_(target, rosterTags)) {
+			target = Object.assign({}, target, { eligibleAccountTags: rosterTags });
+			repairedTarget = true;
 		}
 	}
 	let nextMeta = remapUnambiguousLegacyCwlGroupToTarget_(currentMeta, target);
@@ -2849,13 +2811,16 @@ function getSeasonEventMutationContext(payloadRaw, botSecret) {
 	let event = requestedEvent && normalizeSeasonEventType_(requestedEvent.type) === eventType ? requestedEvent : null;
 	if (!event && !requestedEventId) event = readCurrentSeasonEventForMutation_(eventType, { rosterId: payload.rosterId || payload.selectedRosterId });
 	if (!event) return { ok: true, status: "event-not-found", event: null, participant: null, linkedAccounts: [], eligibleAccounts: [] };
-	const linkedAccounts = readSeasonEventLinkedAccountsForDiscordUser_(discordUser);
+	const accountContext = readSeasonEventSignupAccounts_(event, discordUser);
+	event = accountContext.event;
+	const linkedAccounts = accountContext.linkedAccounts;
 	const eligibleAccounts = eventType === "cwl" ? filterCwlSeasonEventAccountsForTarget_(event, linkedAccounts) : linkedAccounts;
 	const participantsByDiscordId = event.participantsByDiscordId && typeof event.participantsByDiscordId === "object" ? event.participantsByDiscordId : {};
 	const participantRaw = participantsByDiscordId[discordUser.id];
 	return {
 		ok: true,
 		status: "ok",
+		signupStatus: checkSeasonEventSignupAvailability_(event) || (eventType === "cwl" && !getResolvedCwlSeasonEventTarget_(event) ? "cwl-target-unresolved" : "open"),
 		event: summarizeSeasonEvent_(event),
 		participant: participantRaw && typeof participantRaw === "object" ? sanitizeSeasonEventParticipant_(participantRaw) : null,
 		linkedAccounts: linkedAccounts,
@@ -3200,11 +3165,12 @@ function warmSeasonEventLinkedAccountCacheBestEffort_(versionIdRaw, playerMetric
 // Resolve linked accounts from the compact index stored with the immutable
 // active version, then verify only those exact canonical metric entries. Older
 // versions fall back once to the complete metrics shard and persist the index.
-function readSeasonEventLinkedAccountsForDiscordUser_(discordUserRaw) {
+function readSeasonEventLinkedAccountsForDiscordUser_(discordUserRaw, optionsRaw) {
 	const user = discordUserRaw && typeof discordUserRaw === "object" ? discordUserRaw : {};
+	const options = optionsRaw || {};
 	const wantedDiscordId = sanitizeDiscordIdValue_(user.id || user.discordId);
 	const wantedUsername = sanitizeDiscordUsernameValue_(user.username || user.discordUsername);
-	const versionId = readPublishedActiveVersionId_();
+	const versionId = options.versionId || readPublishedActiveVersionId_();
 	if (versionId) {
 		try {
 			const indexed = readActiveVersionLinkedAccountCandidateTags_(versionId, user);
@@ -3214,7 +3180,7 @@ function readSeasonEventLinkedAccountsForDiscordUser_(discordUserRaw) {
 					playerMetrics: candidateSnapshot && candidateSnapshot.playerMetrics
 						? candidateSnapshot.playerMetrics
 						: createEmptyPlayerMetricsStore_(),
-				}, user);
+				}, user, options);
 			}
 		} catch (err) {
 			Logger.log("Unable to read active linked-account tag index for '%s'; using compatibility fallback: %s", versionId, errorMessage_(err));
@@ -3225,18 +3191,13 @@ function readSeasonEventLinkedAccountsForDiscordUser_(discordUserRaw) {
 			const idPayload = readSeasonEventLinkCacheBucket_(cache, versionId, idBucket);
 			if (idPayload) {
 				const cachedId = readSeasonEventLinkCacheAccounts_(idPayload, "byDiscordId", wantedDiscordId, { discordId: wantedDiscordId });
-				if (!cachedId.valid) {
-					// Corrupt cache data falls through to the canonical snapshot.
-				} else if (cachedId.accounts.length) {
-					return cachedId.accounts;
-				} else if (!wantedUsername) {
-					return [];
-				} else {
+				if (cachedId.valid) {
+					if (!wantedUsername || (cachedId.accounts.length && options.includeLegacyUsername !== true)) return cachedId.accounts;
 					const usernameBucket = getSeasonEventLinkCacheBucket_("username", wantedUsername);
 					const usernamePayload = usernameBucket === idBucket ? idPayload : readSeasonEventLinkCacheBucket_(cache, versionId, usernameBucket);
 					if (usernamePayload) {
 						const cachedUsername = readSeasonEventLinkCacheAccounts_(usernamePayload, "byLegacyUsername", wantedUsername, { discordUsername: wantedUsername });
-						if (cachedUsername.valid) return cachedUsername.accounts.length === 1 ? cachedUsername.accounts : [];
+						if (cachedUsername.valid) return selectSeasonEventIdentityMatches_(cachedId.accounts, cachedUsername.accounts, options);
 					}
 				}
 			}
@@ -3249,11 +3210,11 @@ function readSeasonEventLinkedAccountsForDiscordUser_(discordUserRaw) {
 		writeActiveVersionLinkedAccountTagIndexBestEffort_(versionId, playerMetrics, { builtAt: new Date().toISOString() });
 		warmSeasonEventLinkedAccountCacheBestEffort_(versionId, playerMetrics, true);
 	}
-	return findLinkedAccountsForDiscordUser_({ playerMetrics: playerMetrics }, user);
+	return findLinkedAccountsForDiscordUser_({ playerMetrics: playerMetrics }, user, options);
 }
 
 // Find linked accounts for Discord user from canonical playerMetrics identity.
-function findLinkedAccountsForDiscordUser_(rosterDataRaw, discordUserRaw) {
+function findLinkedAccountsForDiscordUser_(rosterDataRaw, discordUserRaw, optionsRaw) {
 	const rosterData = rosterDataRaw && typeof rosterDataRaw === "object" ? rosterDataRaw : {};
 	const user = discordUserRaw && typeof discordUserRaw === "object" ? discordUserRaw : {};
 	const wantedDiscordId = sanitizeDiscordIdValue_(user.id || user.discordId);
@@ -3276,9 +3237,55 @@ function findLinkedAccountsForDiscordUser_(rosterDataRaw, discordUserRaw) {
 		}
 	}
 
-	if (idMatches.length > 0) return idMatches;
-	if (usernameMatches.length === 1) return usernameMatches;
-	return [];
+	return selectSeasonEventIdentityMatches_(idMatches, usernameMatches, optionsRaw);
+}
+
+function selectSeasonEventIdentityMatches_(idMatches, usernameMatches, options) {
+	// A CWL account can still have a username-only link even when the same
+	// Discord user has modern ID links for their accounts in other rosters.
+	if (usernameMatches.length === 1 && (!idMatches.length || (options && options.includeLegacyUsername === true))) {
+		return idMatches.concat(usernameMatches);
+	}
+	return idMatches;
+}
+
+function readCwlSeasonEventSignupRosterTags_(target, versionId, legacyRosterData) {
+	const path = "rosters/" + encodeFirebaseObjectKey_(target.rosterId);
+	const roster = versionId
+		? decodeSeasonEventFirebasePayload_(firebaseRequestJson_(buildActiveVersionPath_(versionId, path), "GET"))
+		: (Array.isArray(legacyRosterData && legacyRosterData.rosters) ? legacyRosterData.rosters : []).find((entry) => entry && entry.id === target.rosterId);
+	if (!roster || roster.id !== target.rosterId || getRosterTrackingMode_(roster) !== "cwl" || normalizeTag_(roster.connectedClanTag) !== target.clanTag) return [];
+	return collectCwlSeasonEventRosterEligibleAccountTags_(roster);
+}
+
+function sameCwlSeasonEventRosterTags_(target, rosterTags) {
+	const stored = new Set(target.eligibleAccountTags);
+	return stored.size === rosterTags.length && rosterTags.every((tag) => stored.has(tag));
+}
+
+// Use the same published generation for roster membership and identity.
+// Reuse the prepared reads after taking the write lock if that generation
+// and the event's selected roster/clan are still current.
+function readSeasonEventSignupAccounts_(event, discordUser, previous) {
+	const target = getResolvedCwlSeasonEventTarget_(event);
+	if (!target || checkCwlSeasonEventParticipantAvailability_(event, Date.now())) {
+		return { event: event, linkedAccounts: previous && !previous.target ? previous.linkedAccounts : readSeasonEventLinkedAccountsForDiscordUser_(discordUser) };
+	}
+	const versionId = readPublishedActiveVersionId_();
+	const sameVersion = !!(versionId && previous && previous.versionId === versionId);
+	const sameRoster = sameVersion && previous.target.rosterId === target.rosterId && previous.target.clanTag === target.clanTag;
+	const legacySnapshot = versionId ? null : readActiveRosterSnapshot_();
+	const legacyRosterData = legacySnapshot && legacySnapshot.rosterData;
+	const rosterTags = sameRoster ? previous.rosterTags : readCwlSeasonEventSignupRosterTags_(target, versionId, legacyRosterData);
+	const identityOptions = { versionId: versionId, includeLegacyUsername: true };
+	const linkedAccounts = sameVersion
+		? previous.linkedAccounts
+		: versionId ? readSeasonEventLinkedAccountsForDiscordUser_(discordUser, identityOptions) : findLinkedAccountsForDiscordUser_(legacyRosterData, discordUser, identityOptions);
+	const changed = !sameCwlSeasonEventRosterTags_(target, rosterTags);
+	const currentEvent = changed ? Object.assign({}, event, {
+		cwl: Object.assign({}, event.cwl, { target: Object.assign({}, event.cwl.target, { eligibleAccountTags: rosterTags }) }),
+	}) : event;
+	return { event: currentEvent, linkedAccounts: linkedAccounts, target: target, rosterTags: rosterTags, versionId: versionId, rosterChanged: changed };
 }
 
 // Return event max accounts.
@@ -3435,13 +3442,31 @@ function buildSeasonEventStatusResponse_(statusRaw, extraRaw) {
 function checkSeasonEventSignupAvailability_(eventRaw, nowIsoRaw) {
 	const event = eventRaw && typeof eventRaw === "object" ? eventRaw : null;
 	if (!event) return "event-not-found";
-	if (normalizeSeasonEventStatus_(event.status) !== "open") return "event-not-open";
-	if (event.signupsOpen !== true) return "signups-closed";
 	const nowMs = parseIsoToMs_(nowIsoRaw) || Date.now();
+	const isCwl = normalizeSeasonEventType_(event.type) === "cwl";
+	if (isCwl) {
+		const unavailable = checkCwlSeasonEventParticipantAvailability_(event, nowMs);
+		if (unavailable) return unavailable;
+	} else if (normalizeSeasonEventStatus_(event.status) !== "open") {
+		return "event-not-open";
+	}
+	if (event.signupsOpen !== true) return "signups-closed";
+	// The CWL start is the start of scoring. The signup button can be used as
+	// soon as the event opens, including during preparation.
+	if (isCwl) return "";
 	const startsMs = parseIsoToMs_(event.startsAt);
 	const endsMs = parseIsoToMs_(event.endsAt);
 	if ((startsMs > 0 && nowMs < startsMs) || (endsMs > 0 && nowMs > endsMs)) return "event-closed";
 	return "";
+}
+
+function checkCwlSeasonEventParticipantAvailability_(event, nowMs) {
+	if (normalizeSeasonEventType_(event && event.type) !== "cwl") return "";
+	const status = normalizeSeasonEventStatus_(event.status);
+	const state = normalizeCwlTrackingState_(event.cwlTrackingState);
+	const endsMs = parseIsoToMs_(event.endsAt);
+	if (status === "closed" || status === "archived" || state === "finalizing" || state === "completed" || (endsMs > 0 && nowMs >= endsMs)) return "event-closed";
+	return status === "open" ? "" : "event-not-open";
 }
 
 // Compare account tag sets.
@@ -3544,7 +3569,7 @@ function addSeasonEventParticipantTagIndexes_(eventIdRaw, participantRaw, assign
 // audit row with one Firebase multi-location PATCH. The locked event snapshot
 // already contains the tag ownership map, so rereading every old tag before a
 // delete would only lengthen the global participant lock.
-function writeSeasonEventParticipantMutation_(eventIdRaw, eventRaw, existingRaw, participantRaw, nowIsoRaw, auditRaw) {
+function writeSeasonEventParticipantMutation_(eventIdRaw, eventRaw, existingRaw, participantRaw, nowIsoRaw, auditRaw, eligibleAccountTags) {
 	const eventId = sanitizeSeasonEventText_(eventIdRaw, 180);
 	const event = eventRaw && typeof eventRaw === "object" ? eventRaw : {};
 	const existing = existingRaw && typeof existingRaw === "object" ? sanitizeSeasonEventParticipant_(existingRaw) : null;
@@ -3579,7 +3604,11 @@ function writeSeasonEventParticipantMutation_(eventIdRaw, eventRaw, existingRaw,
 			});
 		}
 	}
-	writes.push({ path: buildFirebaseChildPath_(buildSeasonEventByIdPath_(eventId), "updatedAt"), payload: nowIso });
+	const eventPath = buildSeasonEventByIdPath_(eventId);
+	if (eligibleAccountTags) {
+		writes.push({ path: buildFirebaseChildPath_(eventPath, "cwl/target/eligibleAccountTags"), payload: eligibleAccountTags });
+	}
+	writes.push({ path: buildFirebaseChildPath_(eventPath, "updatedAt"), payload: nowIso });
 	const auditWrite = buildSeasonEventAuditWrite_(eventId, auditRaw);
 	writes.push({ path: auditWrite.path, payload: auditWrite.payload });
 	writeSeasonEventAtomicPayloads_(writes);
@@ -3607,11 +3636,9 @@ function registerSeasonEventSignup(payloadRaw, botSecret) {
 	const requestedEventType = normalizeSeasonEventType_(payload.eventType || payload.type);
 	if (!eventId && !requestedEventType) throw new Error("Event ID or a valid event type is required.");
 	const discordUser = sanitizeSeasonEventDiscordUser_(payload.discordUser);
-	const nowIso = new Date().toISOString();
-
 	const eventBeforeLock = eventId ? readSeasonEventById_(eventId) : readCurrentSeasonEventForMutation_(requestedEventType);
 	eventId = sanitizeSeasonEventText_(eventBeforeLock && eventBeforeLock.eventId, 180) || eventId;
-	const availability = checkSeasonEventSignupAvailability_(eventBeforeLock, nowIso);
+	const availability = checkSeasonEventSignupAvailability_(eventBeforeLock);
 	if (availability) return buildSeasonEventStatusResponse_(availability, { event: eventBeforeLock ? summarizeSeasonEvent_(eventBeforeLock) : null });
 	if (
 		normalizeSeasonEventType_(eventBeforeLock && eventBeforeLock.type) === "cwl" &&
@@ -3636,21 +3663,22 @@ function registerSeasonEventSignup(payloadRaw, botSecret) {
 		});
 	}
 
-	const linkedAccounts = readSeasonEventLinkedAccountsForDiscordUser_(discordUser);
-	const selected = selectSeasonEventAccountsForDiscordUser_(eventBeforeLock, linkedAccounts, payload.playerTags);
+	const accountContext = readSeasonEventSignupAccounts_(eventBeforeLock, discordUser);
+	const selected = selectSeasonEventAccountsForDiscordUser_(accountContext.event, accountContext.linkedAccounts, payload.playerTags);
 	if (!selected.ok) {
 		return buildSeasonEventStatusResponse_(selected.status, {
-			event: summarizeSeasonEvent_(eventBeforeLock),
-			linkedAccounts: selected.linkedAccounts || linkedAccounts,
+			event: summarizeSeasonEvent_(accountContext.event),
+			linkedAccounts: selected.linkedAccounts || accountContext.linkedAccounts,
 			playerTags: selected.playerTags || [],
 			maxAccounts: selected.maxAccounts || getSeasonEventMaxAccounts_(eventBeforeLock),
 		});
 	}
 
 	const response = withSeasonEventParticipantWriteLock_(function () {
-		const event = readSeasonEventById_(eventId);
-		const lockedAvailability = checkSeasonEventSignupAvailability_(event, nowIso);
-		if (lockedAvailability) return buildSeasonEventStatusResponse_(lockedAvailability, { event: event ? summarizeSeasonEvent_(event) : null });
+		const storedEvent = readSeasonEventById_(eventId);
+		const lockedAvailability = checkSeasonEventSignupAvailability_(storedEvent);
+		if (lockedAvailability) return buildSeasonEventStatusResponse_(lockedAvailability, { event: storedEvent ? summarizeSeasonEvent_(storedEvent) : null });
+		const { event, linkedAccounts, rosterTags, rosterChanged } = readSeasonEventSignupAccounts_(storedEvent, discordUser, accountContext);
 		const lockedSelected = selectSeasonEventAccountsForDiscordUser_(event, linkedAccounts, payload.playerTags);
 		if (!lockedSelected.ok) {
 			return buildSeasonEventStatusResponse_(lockedSelected.status, {
@@ -3686,6 +3714,9 @@ function registerSeasonEventSignup(payloadRaw, botSecret) {
 			});
 		}
 
+		const nowIso = new Date().toISOString();
+		const writeAvailability = checkSeasonEventSignupAvailability_(event, nowIso);
+		if (writeAvailability) return buildSeasonEventStatusResponse_(writeAvailability, { event: summarizeSeasonEvent_(event) });
 		const participant = buildSeasonEventParticipantPayload_(discordUser, lockedSelected.accounts, nowIso, payload.source || { type: "discord-signup" }, existing);
 		writeSeasonEventParticipantMutation_(eventId, event, existing, participant, nowIso, {
 			action: "participant-signed-up",
@@ -3697,7 +3728,7 @@ function registerSeasonEventSignup(payloadRaw, botSecret) {
 			details: {
 				accountCount: participant.accounts.length,
 			},
-		});
+		}, rosterChanged ? rosterTags : null);
 		const updatedParticipantsByDiscordId = Object.assign({}, participantsByDiscordId);
 		updatedParticipantsByDiscordId[participant.discordId] = participant;
 		const updatedEvent = Object.assign({}, event, {
@@ -3723,24 +3754,28 @@ function updateSeasonEventParticipantAccounts(payloadRaw, botSecret) {
 	const eventId = sanitizeSeasonEventText_(payload.eventId, 180);
 	if (!eventId) throw new Error("Event ID is required.");
 	const discordUser = sanitizeSeasonEventDiscordUser_(payload.discordUser);
-	const nowIso = new Date().toISOString();
 	const eventBeforeLock = readSeasonEventById_(eventId);
 	if (!eventBeforeLock) return buildSeasonEventStatusResponse_("event-not-found", { event: null });
+	const availability = checkCwlSeasonEventParticipantAvailability_(eventBeforeLock, Date.now());
+	if (availability) return buildSeasonEventStatusResponse_(availability, { event: summarizeSeasonEvent_(eventBeforeLock) });
 
-	const linkedAccounts = readSeasonEventLinkedAccountsForDiscordUser_(discordUser);
-	const selected = selectSeasonEventAccountsForDiscordUser_(eventBeforeLock, linkedAccounts, payload.playerTags);
+	const accountContext = readSeasonEventSignupAccounts_(eventBeforeLock, discordUser);
+	const selected = selectSeasonEventAccountsForDiscordUser_(accountContext.event, accountContext.linkedAccounts, payload.playerTags);
 	if (!selected.ok) {
 		return buildSeasonEventStatusResponse_(selected.status, {
-			event: summarizeSeasonEvent_(eventBeforeLock),
-			linkedAccounts: selected.linkedAccounts || linkedAccounts,
+			event: summarizeSeasonEvent_(accountContext.event),
+			linkedAccounts: selected.linkedAccounts || accountContext.linkedAccounts,
 			playerTags: selected.playerTags || [],
 			maxAccounts: selected.maxAccounts || getSeasonEventMaxAccounts_(eventBeforeLock),
 		});
 	}
 
 	const response = withSeasonEventParticipantWriteLock_(function () {
-		const event = readSeasonEventById_(eventId);
-		if (!event) return buildSeasonEventStatusResponse_("event-not-found", { event: null });
+		const storedEvent = readSeasonEventById_(eventId);
+		if (!storedEvent) return buildSeasonEventStatusResponse_("event-not-found", { event: null });
+		const lockedAvailability = checkCwlSeasonEventParticipantAvailability_(storedEvent, Date.now());
+		if (lockedAvailability) return buildSeasonEventStatusResponse_(lockedAvailability, { event: summarizeSeasonEvent_(storedEvent) });
+		const { event, linkedAccounts, rosterTags, rosterChanged } = readSeasonEventSignupAccounts_(storedEvent, discordUser, accountContext);
 		const participantsByDiscordId = event.participantsByDiscordId && typeof event.participantsByDiscordId === "object" ? event.participantsByDiscordId : {};
 		const existingRaw = participantsByDiscordId[discordUser.id] && typeof participantsByDiscordId[discordUser.id] === "object" ? participantsByDiscordId[discordUser.id] : null;
 		const existing = existingRaw ? sanitizeSeasonEventParticipant_(existingRaw) : null;
@@ -3770,6 +3805,10 @@ function updateSeasonEventParticipantAccounts(payloadRaw, botSecret) {
 			});
 		}
 
+		const now = new Date();
+		const writeAvailability = checkCwlSeasonEventParticipantAvailability_(event, now.getTime());
+		if (writeAvailability) return buildSeasonEventStatusResponse_(writeAvailability, { event: summarizeSeasonEvent_(event) });
+		const nowIso = now.toISOString();
 		const participant = buildSeasonEventParticipantPayload_(discordUser, lockedSelected.accounts, nowIso, payload.source || { type: "discord-account-update" }, existing);
 		writeSeasonEventParticipantMutation_(eventId, event, existing, participant, nowIso, {
 			action: "participant-accounts-updated",
@@ -3782,7 +3821,7 @@ function updateSeasonEventParticipantAccounts(payloadRaw, botSecret) {
 				previousPlayerTags: existing.accounts.map((account) => normalizeTag_(account && account.tag)).filter((tag) => tag),
 				accountCount: participant.accounts.length,
 			},
-		});
+		}, rosterChanged ? rosterTags : null);
 		const updatedParticipantsByDiscordId = Object.assign({}, participantsByDiscordId);
 		updatedParticipantsByDiscordId[participant.discordId] = participant;
 		const updatedEvent = Object.assign({}, event, {
@@ -3808,11 +3847,14 @@ function cancelSeasonEventSignup(payloadRaw, botSecret) {
 	const eventId = sanitizeSeasonEventText_(payload.eventId, 180);
 	if (!eventId) throw new Error("Event ID is required.");
 	const discordUser = sanitizeSeasonEventDiscordUser_(payload.discordUser);
-	const nowIso = new Date().toISOString();
 
 	const response = withSeasonEventParticipantWriteLock_(function () {
 		const event = readSeasonEventById_(eventId);
 		if (!event) return buildSeasonEventStatusResponse_("event-not-found", { event: null });
+		const now = new Date();
+		const availability = checkCwlSeasonEventParticipantAvailability_(event, now.getTime());
+		if (availability) return buildSeasonEventStatusResponse_(availability, { event: summarizeSeasonEvent_(event) });
+		const nowIso = now.toISOString();
 		const participantsByDiscordId = event.participantsByDiscordId && typeof event.participantsByDiscordId === "object" ? event.participantsByDiscordId : {};
 		const existingRaw = participantsByDiscordId[discordUser.id] && typeof participantsByDiscordId[discordUser.id] === "object" ? participantsByDiscordId[discordUser.id] : null;
 		const existing = existingRaw ? sanitizeSeasonEventParticipant_(existingRaw) : null;
@@ -8514,22 +8556,32 @@ function refreshCurrentCwlSeasonEventFromSnapshot_(rosterDataRaw, snapshotRaw, o
 			clanDetailsRawByClanTag: coordinator.clanDetailsRawByClanTag,
 			clanDetailsErrorByClanTag: coordinator.clanDetailsErrorByClanTag,
 		};
-	const targetResult = applyCwlSeasonEventTargetResolution_(event, rosterDataRaw, {
-		rosterId: sanitizeCwlSeasonEventTarget_(sanitizeCwlSeasonEventMeta_(event.cwl).target).selectionMode === "explicit"
-			? sanitizeCwlSeasonEventTarget_(sanitizeCwlSeasonEventMeta_(event.cwl).target).rosterId
-			: options.rosterId || options.selectedRosterId,
+	const targetOptions = {
+		rosterId: options.rosterId || options.selectedRosterId,
 		nowIso: nowIso,
 		source: options.source || { type: "cwl-event-refresh" },
 		freshEvidence: freshEvidence,
-	});
+		rosterVersionId: readPublishedActiveVersionId_(),
+	};
+	let targetResult = applyCwlSeasonEventTargetResolution_(event, rosterDataRaw, targetOptions);
 	if (targetResult.changed) {
-		const preTransitionMeta = sanitizeCwlSeasonEventMeta_(event.cwl);
-		const resetTargetState = sanitizeCwlSeasonEventTarget_(preTransitionMeta.target).resolved && targetResult.targetChanged && !!(
-			coordinator.runtimeHadBaseline || Object.keys(preTransitionMeta.groups).length || sanitizeCwlSeasonEventMeta_(event.cwl).lastAggregateHash
-		);
-		writeSeasonEventAtomicPayloads_(buildCwlTargetTransitionAtomicWrites_(event, targetResult.event, resetTargetState));
+		const transition = withSeasonEventParticipantWriteLock_(function () {
+			const lockedEvent = readSeasonEventById_(event.eventId);
+			if (!lockedEvent || normalizeSeasonEventStatus_(lockedEvent.status) === "archived" || !isCwlSeasonEventRefreshableState_(normalizeCwlTrackingState_(lockedEvent.cwlTrackingState) || "waiting")) return null;
+			const lockedTargetResult = applyCwlSeasonEventTargetResolution_(lockedEvent, rosterDataRaw, Object.assign({}, targetOptions, { rosterVersionId: readPublishedActiveVersionId_() }));
+			const meta = sanitizeCwlSeasonEventMeta_(lockedEvent.cwl);
+			const resetTargetState = meta.target.resolved && lockedTargetResult.targetChanged && !!(
+				coordinator.runtimeHadBaseline || Object.keys(meta.groups).length || meta.lastAggregateHash
+			);
+			if (lockedTargetResult.changed) {
+				writeSeasonEventAtomicPayloads_(buildCwlTargetTransitionAtomicWrites_(lockedEvent, lockedTargetResult.event, resetTargetState));
+			}
+			return { targetResult: lockedTargetResult, resetTargetState: resetTargetState };
+		});
+		if (!transition) return { ok: true, status: "no-current-cwl-event" };
+		targetResult = transition.targetResult;
 		event = targetResult.event;
-		if (resetTargetState) {
+		if (transition.resetTargetState) {
 			return finishCwlLifecycleRefreshPublication_({
 				ok: true,
 				status: "waiting",

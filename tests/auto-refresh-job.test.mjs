@@ -5502,7 +5502,9 @@ test("queue finalization refreshes a waiting CWL season event from staged source
     sourceVersionId: "source-1",
   });
   backend.firebaseRequestJson_("activePublished/currentVersionId", "PUT", "source-1");
-  backend.writeAutoRefreshRunShard_(runId, "rosterWrites/main", { rosterId: "main", versionId: runId, playerTags: ["#PLAYER"] }, "PUT");
+  const publishedRoster = { ...data.rosters[0], subs: [{ slot: 1, name: "New Sub", tag: "#9PYLQG", th: 16, notes: [] }] };
+  backend.firebaseRequestJson_(`activeVersions/${runId}/rosters/main`, "PUT", backend.encodeFirebaseObjectKeysRecursive_(publishedRoster));
+  backend.writeAutoRefreshRunShard_(runId, "rosterWrites/main", { rosterId: "main", versionId: runId, playerTags: ["#PLAYER", "#9PYLQG"] }, "PUT");
   backend.writeAutoRefreshRunShard_(runId, "warResults/main", { rosterId: "main", rosterShardWritten: true, issues: [] }, "PUT");
   backend.writeAutoRefreshRunShard_(runId, "metricResults/main", { metricResultMode: "activeVersionPatches", metricsStaged: true, tags: [] }, "PUT");
   const leaguegroup = {
@@ -5563,7 +5565,7 @@ test("queue finalization refreshes a waiting CWL season event from staged source
   assert.equal(event.cwlTrackingState, "active", JSON.stringify({ result, event, summary: backend.readAutoRefreshCwlCoordinatorSummary_(runId) }));
   assert.equal(event.startsAt, "2026-07-04T20:00:00.000Z");
   assert.equal(event.endsAt, "2026-07-05T20:00:00.000Z");
-  assert.equal(JSON.stringify(event.cwl.target.eligibleAccountTags), JSON.stringify(["#PLAYER"]));
+  assert.deepEqual(Array.from(event.cwl.target.eligibleAccountTags), ["#PLAYER", "#9PYLQG"]);
   assert.equal(event.activeParticipantCount || backend.summarizeSeasonEvent_(event).activeParticipantCount, 1);
   assert.equal(live.byTag["#PLAYER"].starsTotal, 3);
   assert.equal(JSON.stringify(live.rankedTags), JSON.stringify(["#PLAYER"]));
