@@ -99,8 +99,6 @@
 
     const profileCache = Object.create(null);
     const profilePending = Object.create(null);
-    const townHallIconCache = Object.create(null);
-    const townHallIconPending = Object.create(null);
     const leagueIconCache = Object.create(null);
     const leagueIconPending = Object.create(null);
     const landingMediaAssetCache = Object.create(null);
@@ -2268,12 +2266,10 @@
     // Render compact topbar TH token.
     const renderCompactTopbarTownHallToken = (levelRaw) => {
         const level = toNonNegativeInt(levelRaw);
-        const iconDataUrl = level > 0 && Object.prototype.hasOwnProperty.call(townHallIconCache, level)
-            ? toStr(townHallIconCache[level]).trim()
-            : "";
-        if (iconDataUrl) {
+        const iconUrl = getTownHallIconUrl(level);
+        if (iconUrl) {
             return '<span class="profile-modal__th-token"><img class="profile-modal__th-token-icon" src="' +
-                escapeAttr(iconDataUrl) + '" alt="Town Hall ' + escapeAttr(String(level)) + '"></span>';
+                escapeAttr(iconUrl) + '" alt="Town Hall ' + escapeAttr(String(level)) + '"></span>';
         }
         return '<span class="profile-modal__th-token profile-modal__th-token--fallback">TH' +
             escapeHtml(level > 0 ? String(level) : "?") + "</span>";
@@ -3111,9 +3107,8 @@
     };
 
     // Render profile loading screen.
-    const renderProfileLoadingScreen = (context, displayName, tag) => {
+    const renderProfileLoadingScreen = (context, displayName, tag, placementLabel) => {
         const rosterTitle = toStr(context && context.rosterTitle).trim();
-        const placement = buildPlacementLabel(context);
         return [
             '<section class="profile-loading-screen" aria-live="polite" aria-busy="true">',
             '<div class="profile-loading-screen__pulse" aria-hidden="true"></div>',
@@ -3123,7 +3118,7 @@
             displayName ? ('<span class="profile-loading-screen__chip">' + escapeHtml(displayName) + "</span>") : "",
             tag ? ('<span class="profile-loading-screen__chip">' + escapeHtml(tag) + "</span>") : "",
             rosterTitle ? ('<span class="profile-loading-screen__chip">' + escapeHtml(rosterTitle) + "</span>") : "",
-            placement && placement !== "-" ? ('<span class="profile-loading-screen__chip">' + escapeHtml(placement) + "</span>") : "",
+            placementLabel !== "-" ? ('<span class="profile-loading-screen__chip">' + escapeHtml(placementLabel) + "</span>") : "",
             "</div>",
             '<div class="profile-loading-grid">',
             '<div class="profile-skeleton profile-skeleton--card"></div>',
@@ -3444,7 +3439,7 @@
     // Get town hall icon URL.
     const getTownHallIconUrl = (levelRaw) => {
         const level = toNonNegativeInt(levelRaw);
-        if (level < 1 || level > 18) return "";
+        if (level < 1 || level > 19) return "";
         return buildStaticAssetUrl("assets/icons/th" + level + ".webp");
     };
 
@@ -3691,13 +3686,13 @@
     // Render town hall badge.
     const renderTownHallBadge = (levelRaw, weaponLevelRaw) => {
         const level = toNonNegativeInt(levelRaw);
-        const iconDataUrl = townHallIconCache[level] || "";
+        const iconUrl = getTownHallIconUrl(level);
         const palette = getTownHallPalette(level);
         const weaponLevel = toNonNegativeInt(weaponLevelRaw);
         return [
             '<div class="profile-th-badge" style="--th-accent:', palette.accent, ";--th-accent-strong:", palette.accentStrong, ";--th-shadow:", palette.shadow, ';">',
-            iconDataUrl
-                ? ('<div class="profile-th-badge__asset-wrap"><img class="profile-th-badge__asset" src="' + escapeAttr(iconDataUrl) + '" alt="Town Hall ' + escapeAttr(level > 0 ? String(level) : "?") + '"></div>')
+            iconUrl
+                ? ('<div class="profile-th-badge__asset-wrap"><img class="profile-th-badge__asset" src="' + escapeAttr(iconUrl) + '" alt="Town Hall ' + escapeAttr(String(level)) + '"></div>')
                 : ('<div class="profile-th-badge__shield"><div class="profile-th-badge__label">TH</div><div class="profile-th-badge__level">' + escapeHtml(level > 0 ? String(level) : "?") + "</div></div>"),
             weaponLevel > 0 ? ('<div class="profile-th-badge__weapon">Weapon ' + escapeHtml(String(weaponLevel)) + "</div>") : "",
             "</div>",
@@ -3768,7 +3763,6 @@
             && toNonNegativeInt(localPlayer.th) !== toNonNegativeInt(townHallLevel);
         const officialNameDiffers = toStr(player.name).trim() && toStr(player.name).trim() !== toStr(localPlayer.name).trim();
 
-        requestTownHallIcon(townHallLevel);
         requestLeagueIcon(player);
         renderProfileModalTopbar({
             name: displayName,
@@ -3779,7 +3773,7 @@
             formScore: publicFormScore,
         });
         if (mode === "loading") {
-            profileState.bodyEl.innerHTML = renderProfileLoadingScreen(context, displayName, tag);
+            profileState.bodyEl.innerHTML = renderProfileLoadingScreen(context, displayName, tag, placementLabel);
             return;
         }
 
@@ -4444,18 +4438,6 @@
         const source = extractHomeLeagueBadgeSource(playerRaw);
         if (!source || !source.name) return;
         getLocalLeagueIconSource(source.fallbackAssetFamily);
-    };
-
-    // Handle request town hall icon.
-    const requestTownHallIcon = (levelRaw) => {
-        const level = toNonNegativeInt(levelRaw);
-        if (level < 1 || level > 18) return;
-        if (Object.prototype.hasOwnProperty.call(townHallIconCache, level)) return;
-
-        townHallIconCache[level] = getTownHallIconUrl(level);
-        if (profileState.open && profileState.activeTag && profileCache[profileState.activeTag]) {
-            renderProfileContent(profileState.activeContext, profileCache[profileState.activeTag], "ready");
-        }
     };
 
     // Set active profile trigger.

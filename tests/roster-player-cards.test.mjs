@@ -38,9 +38,10 @@ const loadRosterCardInternals = (window = {}) => {
   vm.runInNewContext(clientCode.replace(marker, `
     window.rosterCardInternals = {
         filterRostersByQuery, getPlayerCwlAttackDays, renderPlayerCwlAttackDays, renderRosterCard,
-        renderProfile(context) {
+        renderProfile(context, mode = "ready") {
             profileState.bodyEl = {};
-            renderProfileContent(context, { player: context.player }, "ready");
+            const response = mode === "loading" ? null : { player: context.player };
+            renderProfileContent(context, response, mode);
             return profileState.bodyEl.innerHTML;
         },
     };
@@ -92,6 +93,32 @@ test("CWL profiles show the roster name regardless of the internal player role",
   assert.equal(main, sub);
   assert.match(main, />Turtle</);
   assert.doesNotMatch(main, /Roster status|Suggestion status/);
+});
+
+test("player profiles render a loading screen for both war modes", () => {
+  const { renderProfile } = loadRosterCardInternals();
+  const context = { rosterTitle: "Turtle", role: "main", player: { tag: "#P0L", name: "Alpha", slot: 1 } };
+  const cwl = renderProfile({ ...context, trackingMode: "cwl" }, "loading");
+  const regularWar = renderProfile({ ...context, trackingMode: "regularWar" }, "loading");
+  for (const profile of [cwl, regularWar]) {
+    assert.match(profile, /Loading player profile/);
+    assert.match(profile, />Turtle</);
+  }
+  assert.doesNotMatch(cwl, />In war #1</);
+  assert.match(regularWar, />In war #1</);
+});
+
+test("roster rows and player profiles use the bundled Town Hall 19 icon", () => {
+  const { renderRosterCard, renderProfile } = loadRosterCardInternals({ ROSTER_STATIC_BASE_URL: "https://roster.test" });
+  const player = { tag: "#P0L", name: "Alpha", th: 19 };
+  const unsupported = { tag: "#R0L", name: "Bravo", th: 20 };
+  const nodes = getNodes(renderRosterCard({ id: "turtle", title: "Turtle", main: [player, unsupported] }));
+  const icon = nodes.find((node) => node.className === "player-th-icon");
+  assert.equal(icon?.src, "https://roster.test/assets/icons/th19.webp");
+  assert.equal(icon?.alt, "Town Hall 19");
+  assert.ok(nodes.some((node) => node.className === "player-th-fallback" && node.textContent === "TH20"));
+  assert.ok(fs.existsSync(new URL("../cloudflarePages/assets/icons/th19.webp", import.meta.url)));
+  assert.match(renderProfile({ player }), /assets\/icons\/th19\.webp" alt="Town Hall 19"/);
 });
 
 test("a two-star first day renders seven tiles, three stars each and six grey days", () => {

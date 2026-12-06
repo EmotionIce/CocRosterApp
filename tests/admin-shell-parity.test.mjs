@@ -4,6 +4,7 @@ import test from "node:test";
 
 const readShell = (name) => fs.readFileSync(new URL("../cloudflarePages/" + name, import.meta.url), "utf8");
 const readScriptShell = () => fs.readFileSync(new URL("../script/Admin.html", import.meta.url), "utf8");
+const cloudflareClientScript = /client\.js\?v=20261206a-player-profile"/;
 
 test("admin shells both expose the CWL preference apply controls", () => {
   const requiredTokens = [
@@ -45,7 +46,7 @@ test("admin roster preview keeps its mobile layout compact and mirrored", () => 
   for (const [name, html] of [["admin.html", adminHtml], ["console.html", consoleHtml]]) {
     assert.ok(!html.includes(verboseHelp), name + " still exposes the verbose CWL helper");
     assert.match(html, /styles\.css\?v=20261128b/, name);
-    assert.match(html, /client\.js\?v=20261130a-cwl-roster/, name);
+    assert.match(html, cloudflareClientScript, name);
     assert.match(html, /#adminTabPreview \.admin-section-head--row \{\s*grid-template-columns: minmax\(0, 1fr\);/, name);
     assert.match(html, /#adminTabPreview \.admin-section-actions #buildCwlPrepRostersBtn \{\s*flex-basis: 100%;/, name);
   }
@@ -66,17 +67,17 @@ test("admin roster preview keeps its mobile layout compact and mirrored", () => 
 
 test("admin shells expose the optimistic workspace skeleton", () => {
   const shells = [
-    ["admin.html", readShell("admin.html")],
-    ["console.html", readShell("console.html")],
-    ["script/Admin.html", readScriptShell()],
+    ["admin.html", readShell("admin.html"), cloudflareClientScript],
+    ["console.html", readShell("console.html"), cloudflareClientScript],
+    ["script/Admin.html", readScriptShell(), /client\.js\?v=[^"]*20261130a-cwl-roster/],
   ];
-  for (const [name, html] of shells) {
+  for (const [name, html, clientScript] of shells) {
     assert.equal((html.match(/id="adminWorkspaceSkeleton"/g) || []).length, 1, name);
     assert.match(html, /class="admin-workspace-skeleton hidden"/, name);
     assert.match(html, /Verifying admin access and loading the workspace\./, name);
     assert.match(html, /admin\.js\?v=[^"]*20261130a-cwl-roster/, name);
     assert.match(html, /generator\.js\?v=[^"]*20261128a/, name);
-    assert.match(html, /client\.js\?v=[^"]*20261130a-cwl-roster/, name);
+    assert.match(html, clientScript, name);
   }
 });
 
