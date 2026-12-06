@@ -431,11 +431,15 @@ function computeBenchPlayerValue_(player, model, config) {
 }
 
 function buildCwlPlanningSnapshot_(roster, season, config, globalPerformanceRaw) {
-	const mainTags = dedupeTagList_((roster.main || []).map(function (p) { return p.tag; }));
+	const registeredTags = buildCwlRegisteredTagSet_(roster);
+	const mainTags = dedupeTagList_((roster.main || []).map(function (p) { return p.tag; }))
+		.filter((tag) => !registeredTags || registeredTags[tag]);
 	const mainSet = listToTagSet_(mainTags);
 	const historyContext = buildBenchHistoryContext_(roster, season.season, globalPerformanceRaw);
 	const statsByTag = roster.cwlStats && roster.cwlStats.byTag || {};
-	const players = collectRosterUsablePlayers_(roster).map(function (p) {
+	const rosterPlayers = collectRosterUsablePlayers_(roster)
+		.filter((player) => !registeredTags || registeredTags[normalizeTag_(player.tag)]);
+	const players = rosterPlayers.map(function (p) {
 		const tag = normalizeTag_(p.tag);
 		const stats = sanitizeCwlStatEntry_(statsByTag[tag]);
 		const model = computeBenchAttackModel_(tag, stats, (historyContext.warPerformance.byTag || {})[tag], historyContext.previousCwlByTag[tag], config);
@@ -452,7 +456,7 @@ function buildCwlPlanningSnapshot_(roster, season, config, globalPerformanceRaw)
 	});
 	const playersByTag = {};
 	players.forEach(function (p) { playersByTag[p.tag] = p; });
-	const requestedSize = Number(roster.badges && roster.badges.main);
+	const requestedSize = registeredTags ? mainTags.length : Number(roster.badges && roster.badges.main);
 	return {
 		players: players, playersByTag: playersByTag, rosterPoolSize: players.length,
 		mainSize: isFinite(requestedSize) ? Math.max(0, Math.floor(requestedSize)) : mainTags.length,

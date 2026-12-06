@@ -2962,6 +2962,7 @@ function buildManualCleanupActivePayload_(payloadRaw) {
 		if (roster.warPerformance && typeof roster.warPerformance === "object") nextRoster.warPerformance = roster.warPerformance;
 		if (roster.publicLineupProjection && typeof roster.publicLineupProjection === "object") nextRoster.publicLineupProjection = roster.publicLineupProjection;
 		if (roster.cwlPreparation && typeof roster.cwlPreparation === "object") nextRoster.cwlPreparation = roster.cwlPreparation;
+		if (roster.cwlRosterMembership && typeof roster.cwlRosterMembership === "object") nextRoster.cwlRosterMembership = roster.cwlRosterMembership;
 		if (roster.benchSuggestions && typeof roster.benchSuggestions === "object") nextRoster.benchSuggestions = roster.benchSuggestions;
 		out.rosters.push(nextRoster);
 	}

@@ -759,6 +759,50 @@ test("CWL lineup slots survive Firebase null deletion for pending and missed att
   assert.equal(Object.hasOwn(afterRead.attackDays[2].starsByTag, "#BENCHED"), false);
 });
 
+test("CWL refresh keeps game registration separate from clan presence and canonical missing records", () => {
+  const backend = loadBackend();
+  const rawData = buildRosterData();
+  const clanTag = "#2LUCULP";
+  const active = { tag: "#PLAYER", name: "Active away", townHallLevel: 16 };
+  const reserve = { tag: "#LEFT", name: "Reserve away", townHallLevel: 15 };
+  const outsider = { tag: "#NEW", name: "Clan only", townHallLevel: 16 };
+  rawData.rosters[0].connectedClanTag = clanTag;
+  const data = backend.syncClanRosterPoolCore_(backend.validateRosterData_(rawData), "main", {
+    ownershipSnapshot: { membersByRosterId: { main: [outsider] } },
+  }).rosterData;
+  assert.deepEqual(playerTags(data.rosters[0].missing), [active.tag]);
+
+  const leaguegroup = buildOneRoundCwlLeagueGroup({ clanTag, season: "2026-12" });
+  leaguegroup.clans[0].members = [active, reserve];
+  const lineup = backend.syncClanTodayLineupCore_(data, "main", {
+    autoRefreshSnapshotMode: true,
+    prefetchedLeaguegroupRawByClanTag: { [clanTag]: leaguegroup },
+    prefetchedCwlWarRawByTag: { "#WAR1": buildOneRoundCwlWar({ clanTag }) },
+  });
+  assert.equal(lineup.ok, true);
+  const roster = lineup.rosterData.rosters[0];
+  assert.deepEqual(playerTags(roster.cwlRosterMembership.clanMembers.players), [outsider.tag]);
+  assert.deepEqual(playerTags(roster.cwlRosterMembership.registration.players), [active.tag, reserve.tag]);
+  assert.equal(roster.publicLineupProjection.season, "2026-12");
+  assert.deepEqual(playerTags(roster.main), [active.tag]);
+  assert.deepEqual(playerTags(roster.subs), [outsider.tag], "the clan-only member remains available to the app's player management");
+  const tracked = backend.buildRosterStatsTrackedTagSet_(roster);
+  assert.equal(tracked[reserve.tag], true, "registered players retain CWL stats without a canonical row");
+  const planner = backend.buildCwlPlanningSnapshot_(roster, { season: "2026-12" }, backend.getBenchPlannerConfig_());
+  assert.deepEqual(playerTags(planner.players), [active.tag]);
+
+  const failed = backend.syncClanTodayLineupCore_(lineup.rosterData, "main", {
+    autoRefreshSnapshotMode: true,
+    prefetchedLeaguegroupErrorByClanTag: { [clanTag]: new Error("temporary API failure") },
+  });
+  assert.equal(failed.ok, false);
+  assert.deepEqual(playerTags(failed.rosterData.rosters[0].cwlRosterMembership.registration.players), [active.tag, reserve.tag]);
+  assert.equal(failed.rosterData.rosters[0].publicLineupProjection.stale, true);
+  const changedClan = clone(failed.rosterData);
+  changedClan.rosters[0].connectedClanTag = "#9PYLQG";
+  assert.equal(backend.validateRosterData_(changedClan).rosters[0].cwlRosterMembership, undefined);
+});
+
 test("direct CWL fallback finalization carries its season into canonical follow-up history exactly once", () => {
   const backend = loadBackend();
   const rawData = buildRosterData();
@@ -841,6 +885,7 @@ test("settled CWL coordinator data reaches canonical season history used by foll
     clanTag: "#2LUCULP",
     opponentTag: "#9PYLQG",
   });
+  leaguegroup.clans[0].members = [{ tag: "#PLAYER", name: "Player", townHallLevel: 16 }];
   const war = buildOneRoundCwlWar({
     state: "warEnded",
     clanTag: "#2LUCULP",
@@ -868,6 +913,9 @@ test("settled CWL coordinator data reaches canonical season history used by foll
     coordinatorOptions("2026-09-04T20:03:00.000Z"),
   );
   assert.equal(settled.viewsByClanTag["#2LUCULP"].contributions[0].status, "settled");
+  const lineup = backend.syncClanTodayLineupCore_(data, "main", { cwlCoordinatorResult: settled });
+  assert.equal(lineup.rosterData.rosters[0].cwlRosterMembership.registration.season, "2026-09");
+  assert.deepEqual(playerTags(lineup.rosterData.rosters[0].cwlRosterMembership.registration.players), ["#PLAYER"]);
 
   const eventCandidates = [];
   const previousSink = backend.beginPlayerWarEventCandidateCapture_(eventCandidates);

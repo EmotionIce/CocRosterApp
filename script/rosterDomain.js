@@ -45,7 +45,24 @@ function collectRosterPoolPlayers_(roster) {
 	return out;
 }
 
-// Handle collect roster usable players (main + subs only).
+// Find the registered CWL cohort for this clan and season.
+function buildCwlRegisteredTagSet_(roster) {
+	const membership = roster && roster.cwlRosterMembership;
+	const registration = membership && membership.registration;
+	const clanTag = normalizeTag_(roster && roster.connectedClanTag);
+	const statsSeason = String(roster && roster.cwlStats && roster.cwlStats.season || "").trim();
+	if (getRosterTrackingMode_(roster) !== "cwl" || !clanTag || !registration ||
+		normalizeTag_(membership.clanTag) !== clanTag || registration.season < statsSeason ||
+		!Array.isArray(registration.players) || !registration.players.length) return null;
+	const out = {};
+	for (const player of registration.players) {
+		const tag = normalizeTag_(player && player.tag);
+		if (tag) out[tag] = true;
+	}
+	return out;
+}
+
+// Collect usable roster players from main and subs.
 function collectRosterUsablePlayers_(roster) {
 	const main = Array.isArray(roster && roster.main) ? roster.main : [];
 	const subs = Array.isArray(roster && roster.subs) ? roster.subs : [];

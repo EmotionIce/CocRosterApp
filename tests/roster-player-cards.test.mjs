@@ -37,7 +37,12 @@ const loadRosterCardInternals = (window = {}) => {
   assert.ok(clientCode.includes(marker));
   vm.runInNewContext(clientCode.replace(marker, `
     window.rosterCardInternals = {
-        filterRostersByQuery, getPlayerCwlAttackDays, renderPlayerCwlAttackDays, renderRosterCard,
+        buildRosterDisplayBundle, filterRostersByQuery, getPlayerCwlAttackDays, renderPlayerCwlAttackDays, renderRosterCard,
+        getPlayerContext(rosters, tag, rosterId) {
+            lastRenderedData = { rosters };
+            lastRenderedRosterDisplayById = buildRosterDisplayBundle(rosters).byRosterId;
+            return findPlayerContext(tag, rosterId);
+        },
         renderProfile(context, mode = "ready") {
             profileState.bodyEl = {};
             const response = mode === "loading" ? null : { player: context.player };
@@ -53,12 +58,13 @@ const loadRosterCardInternals = (window = {}) => {
 
 const getNodes = (node) => [node, ...node.children.flatMap(getNodes)];
 
-test("CWL roster and search show one alphabetical player list and one count in both frontends", () => {
+test("CWL prep and search show one alphabetical player list and one count in both frontends", () => {
   const roster = {
     id: "turtle",
     title: "Turtle",
     main: [{ tag: "#P0L", name: "Zulu" }, { tag: "#R0L", name: "Bravo" }],
     subs: [{ tag: "#Y0L", name: "Alpha" }],
+    cwlPreparation: { enabled: true, rosterSize: 15 },
     benchSuggestions: { benchTags: ["#P0L"], swapInTags: ["#Y0L"] },
   };
   for (const adminMode of [false, true]) {
@@ -67,32 +73,77 @@ test("CWL roster and search show one alphabetical player list and one count in b
       ROSTER_ADMIN_MODE: adminMode,
       ROSTER_PLAYER_ACTION_BUILDER: adminMode ? ({ role, index }) => { adminRoles.push([role, index]); } : undefined,
     });
-    for (const enabled of [false, true]) {
-      const prepRoster = { ...roster, cwlPreparation: { enabled, rosterSize: 15 } };
-      const nodes = getNodes(renderRosterCard(prepRoster));
-      assert.deepEqual(nodes.filter((node) => node.tagName === "h3").map((node) => node.textContent), ["Players"]);
-      assert.deepEqual(nodes.filter((node) => node.className === "player-name").map((node) => node.textContent), ["Alpha", "Bravo", "Zulu"]);
-      assert.deepEqual(nodes.filter((node) => node.className === "roster-head-metric__value").map((node) => node.textContent), ["3"]);
-      assert.ok(nodes.every((node) => !/suggest-bench|suggest-in|roster-suggestion-banner/.test(node.className)));
-      if (adminMode) assert.deepEqual(adminRoles.splice(0), [["sub", 0], ["main", 1], ["main", 0]]);
+    const nodes = getNodes(renderRosterCard(roster));
+    assert.deepEqual(nodes.filter((node) => node.tagName === "h3").map((node) => node.textContent), ["Players"]);
+    assert.deepEqual(nodes.filter((node) => node.className === "player-name").map((node) => node.textContent), ["Alpha", "Bravo", "Zulu"]);
+    assert.deepEqual(nodes.filter((node) => node.className === "roster-head-metric__value").map((node) => node.textContent), ["3"]);
+    assert.ok(nodes.every((node) => !/suggest-bench|suggest-in|roster-suggestion-banner/.test(node.className)));
+    if (adminMode) assert.deepEqual(adminRoles, [["sub", 0], ["main", 1], ["main", 0]]);
 
-      const [matchedRoster] = filterRostersByQuery([prepRoster], "alpha").rosters;
-      const matchedNodes = getNodes(renderRosterCard(matchedRoster, { showEmptySections: false }));
-      assert.deepEqual(matchedNodes.filter((node) => node.className === "player-name").map((node) => node.textContent), ["Alpha"]);
-      assert.deepEqual(matchedNodes.filter((node) => node.className === "roster-head-metric__value").map((node) => node.textContent), ["1"]);
-      adminRoles.length = 0;
-    }
+    const [matchedRoster] = filterRostersByQuery([roster], "alpha").rosters;
+    const matchedNodes = getNodes(renderRosterCard(matchedRoster, { showEmptySections: false }));
+    assert.deepEqual(matchedNodes.filter((node) => node.className === "player-name").map((node) => node.textContent), ["Alpha"]);
+    assert.deepEqual(matchedNodes.filter((node) => node.className === "roster-head-metric__value").map((node) => node.textContent), ["1"]);
   }
 });
 
-test("CWL profiles show the roster name regardless of the internal player role", () => {
+test("CWL prep profiles show the roster name regardless of the internal player role", () => {
   const { renderProfile } = loadRosterCardInternals();
-  const context = { trackingMode: "cwl", rosterTitle: "Turtle", player: { tag: "#P0L", name: "Alpha" } };
+  const context = { trackingMode: "cwl", prepActive: true, rosterTitle: "Turtle", player: { tag: "#P0L", name: "Alpha" } };
   const main = renderProfile({ ...context, role: "main", player: { ...context.player, slot: 1 } });
   const sub = renderProfile({ ...context, role: "sub" });
   assert.equal(main, sub);
   assert.match(main, />Turtle</);
   assert.doesNotMatch(main, /Roster status|Suggestion status/);
+});
+
+test("live CWL separates registered starters, registered reserves, and clan-only members", () => {
+  const player = (tag, name, th = 16) => ({ tag, name, th });
+  const active = player("#P0L", "Active away");
+  const reserve = player("#R0L", "Reserve away");
+  const home = player("#Y0L", "Reserve home");
+  const clanOnly = player("#G0L", "Clan only");
+  const gone = player("#V0L", "Gone and unregistered");
+  const roster = {
+    id: "turtle", title: "Turtle", connectedClanTag: "#CLAN", main: [clanOnly], subs: [home], missing: [active, reserve, gone],
+    cwlRosterMembership: {
+      clanTag: "#CLAN",
+      registration: { season: "2026-12", players: [active, reserve, home] },
+      clanMembers: { players: [home, clanOnly] },
+    },
+    publicLineupProjection: { active: true, season: "2026-12", players: [active, clanOnly] },
+    benchSuggestions: {
+      pairs: [{ outTag: active.tag, inTag: home.tag, reasonText: "Rewards" }, { outTag: active.tag, inTag: clanOnly.tag }],
+      benchTags: [active.tag], swapInTags: [home.tag, clanOnly.tag, reserve.tag],
+    },
+  };
+  for (const adminMode of [false, true]) {
+    const { buildRosterDisplayBundle, filterRostersByQuery, getPlayerContext, renderProfile, renderRosterCard } =
+      loadRosterCardInternals({ ROSTER_ADMIN_MODE: adminMode });
+    const shown = buildRosterDisplayBundle([roster]).rosters[0];
+    assert.deepEqual(Array.from(shown.main, item => item.tag), [active.tag]);
+    assert.deepEqual(Array.from(shown.subs, item => item.tag), [reserve.tag, home.tag]);
+    assert.deepEqual(Array.from(shown.clanOnly, item => item.tag), [clanOnly.tag]);
+    const nodes = getNodes(renderRosterCard(shown));
+    assert.deepEqual(nodes.filter(node => node.tagName === "h3").map(node => node.textContent), ["In lineup", "Out of lineup", "In clan only"]);
+    assert.deepEqual(nodes.filter(node => node.className === "roster-head-metric__value").map(node => node.textContent), ["1", "2", "1"]);
+    assert.equal(nodes.filter(node => node.className.includes("suggest-bench")).length, 1);
+    assert.equal(nodes.filter(node => node.className.includes("suggest-in")).length, 1);
+    assert.ok(nodes.some(node => node.textContent === "Saved bench suggestions"));
+    assert.ok(nodes.some(node => node.textContent === "Active away → Reserve home"));
+    assert.equal(nodes.filter(node => node.className.includes("player-cwl--days")).length, 3);
+
+    const search = filterRostersByQuery([shown], "clan only");
+    assert.equal(search.matchedPlayers, 1);
+    assert.deepEqual(Array.from(search.rosters[0].clanOnly, item => item.tag), [clanOnly.tag]);
+    assert.match(renderProfile(getPlayerContext([roster], active.tag, roster.id)), /In lineup[\s\S]*Suggested out/);
+    assert.match(renderProfile(getPlayerContext([roster], reserve.tag, roster.id)), /Out of lineup/);
+    assert.match(renderProfile(getPlayerContext([roster], clanOnly.tag, roster.id)), /In clan only/);
+    assert.equal(getPlayerContext([roster], gone.tag, roster.id), null);
+    const betweenWars = buildRosterDisplayBundle([{ ...roster, publicLineupProjection: { active: false } }]).rosters[0];
+    assert.equal(betweenWars.main.length, 0);
+    assert.equal(betweenWars.subs.length, 3);
+  }
 });
 
 test("player profiles render a loading screen for both war modes", () => {
@@ -173,7 +224,8 @@ test("recovers missing lineup slots only from matching war results and authorita
     ],
     reminderWar: { mode: "cwl", complete: true, authoritative: true, warId: "#WAR3", byTag: { "#P0L": { attacksRemaining: 1 } } },
   };
-  assert.deepEqual(Array.from(getPlayerCwlAttackDays(stats, "#P0L").slice(0, 4), day => day.state), ["missed", "attacked", "pending", "upcoming"]);
+  assert.deepEqual(Array.from(getPlayerCwlAttackDays(stats, "#P0L").slice(0, 4), day => day.state), ["missed", "attacked", "pending", "benched"]);
+  assert.equal(getPlayerCwlAttackDays(stats, "#P0L", true)[3].state, "upcoming");
   stats.reminderWar.authoritative = false;
   assert.equal(getPlayerCwlAttackDays(stats, "#P0L")[2].state, "benched");
 });

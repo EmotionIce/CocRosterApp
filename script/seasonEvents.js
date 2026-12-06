@@ -6487,6 +6487,12 @@ function buildCwlCoordinatorResult_(rosterDataRaw, optionsRaw) {
 		if (tag) allViewClanTagsSet[tag] = true;
 	}
 	const viewsByClanTag = buildCwlRuntimeViews_(runtime, Object.keys(allViewClanTagsSet));
+	for (const clanTag of Object.keys(leaguegroupRawByClanTag)) {
+		if (!viewsByClanTag[clanTag] || leaguegroupErrorByClanTag[clanTag]) continue;
+		const group = mapLeagueGroupDataForClan_(clanTag, leaguegroupRawByClanTag[clanTag]);
+		const registration = getCwlRegistrationFromLeagueGroup_(group, nowIso);
+		if (registration) viewsByClanTag[clanTag].registration = registration;
+	}
 	const eventAggregateResult =
 		event && event.type === "cwl"
 			? buildCwlSeasonEventAggregateFromRuntime_(event, runtime, plan, nowIso)

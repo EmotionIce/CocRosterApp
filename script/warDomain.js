@@ -2789,7 +2789,7 @@ function removeRosterPlayersByTagSet_(roster, tagSetRaw) {
 
 // Build tracked war history tag set.
 function buildTrackedWarHistoryTagSet_(roster, warPerformanceRaw, nowIso) {
-	const out = buildRosterPoolTagSet_(roster);
+	const out = Object.assign(buildRosterPoolTagSet_(roster), buildCwlRegisteredTagSet_(roster));
 	const projectedTagSet = buildRosterPublicLineupProjectionTagSet_(roster);
 	const projectedTags = Object.keys(projectedTagSet);
 	for (let i = 0; i < projectedTags.length; i++) {

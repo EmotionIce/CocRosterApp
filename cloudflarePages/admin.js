@@ -5933,7 +5933,7 @@
     if (!ctx || !ctx.player) return null;
     if (!state.lastRosterData || !Array.isArray(state.lastRosterData.rosters)) return null;
     const trackingMode = toStr(ctx.trackingMode).trim() === "regularWar" ? "regularWar" : "cwl";
-    const playerRole = toStr(ctx.role).trim() === "missing" ? "missing" : (toStr(ctx.role).trim() === "main" ? "main" : "sub");
+    const playerRole = toStr(ctx.role).trim();
     const rosterId = toStr(ctx.rosterId).trim();
     const roster = rosterId ? getRosterById(rosterId) : null;
     const prepSummary = trackingMode === "cwl" ? getRosterPreparationSummaryLocal_(roster) : null;
@@ -5980,7 +5980,7 @@
         const prefTarget = toStr(cwlLeaguePreference.targetClanName || cwlLeaguePreference.targetClanTag).trim();
         addSummaryPill("pref " + [toStr(cwlLeaguePreference.leagueName).trim(), prefTarget].filter(Boolean).join("/"));
       }
-      if (!prepActive) {
+      if (!prepActive && playerRole !== "clan") {
         if (ctx.player.excludeAsSwapTarget) addSummaryPill("swap target off");
         if (ctx.player.excludeAsSwapSource) addSummaryPill("swap source off");
       }
@@ -5993,7 +5993,7 @@
     summaryBtn.appendChild(summaryMeta);
 
     const removeBtn = mkPlayerActionButton("Remove", "danger player-admin-quick-remove");
-    removeBtn.title = "Remove from roster";
+    removeBtn.title = ctx.hasCwlRegistration ? "Remove from the app roster" : "Remove from roster";
     removeBtn.setAttribute("aria-label", "Remove " + playerTag + " from this roster");
 
     const quickRow = document.createElement("div");
@@ -6219,7 +6219,7 @@
       }
     }
 
-    if (trackingMode === "cwl" && !prepActive) {
+    if (trackingMode === "cwl" && !prepActive && playerRole !== "clan") {
       const settingsPanel = document.createElement("div");
       settingsPanel.className = "player-admin-settings";
 
@@ -6390,7 +6390,9 @@
 
     removeBtn.onclick = () => {
       clearPendingProfileReopen();
-      const ok = confirm("Remove " + playerTag + " from this roster?");
+      const ok = confirm(ctx.hasCwlRegistration
+        ? "Remove " + playerTag + " from the app roster? The CWL view uses in-game registration and clan membership."
+        : "Remove " + playerTag + " from this roster?");
       if (!ok) return;
       try {
         removePlayerFromPreview(playerTag);

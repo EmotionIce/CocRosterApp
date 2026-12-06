@@ -378,7 +378,7 @@ function buildCanonicalRosterPlacementByTag_(rosterDataRaw) {
 // Build roster stats tracked tag set.
 function buildRosterStatsTrackedTagSet_(rosterRaw) {
 	const roster = rosterRaw && typeof rosterRaw === "object" ? rosterRaw : {};
-	const out = buildRosterPoolTagSet_(roster);
+	const out = Object.assign(buildRosterPoolTagSet_(roster), buildCwlRegisteredTagSet_(roster));
 	const projectedTagSet = buildRosterPublicLineupProjectionTagSet_(roster);
 	const projectedTags = Object.keys(projectedTagSet);
 	for (let i = 0; i < projectedTags.length; i++) {
@@ -387,6 +387,21 @@ function buildRosterStatsTrackedTagSet_(rosterRaw) {
 		out[tag] = true;
 	}
 	return out;
+}
+
+function getCwlRegistrationFromLeagueGroup_(group, observedAt) {
+	if (!group || group.isMalformed || !group.clanFound) return null;
+	return sanitizeCwlRegistrationSnapshot_({ season: group.season, observedAt, players: group.members });
+}
+
+function updateCwlRosterMembership_(roster, key, snapshot) {
+	const clanTag = normalizeTag_(roster.connectedClanTag);
+	if (!clanTag || !snapshot) return;
+	const membership = roster.cwlRosterMembership;
+	const previous = membership && membership.clanTag === clanTag ? membership : {};
+	const current = previous[key];
+	if (current && (current.season > snapshot.season || parseIsoToMs_(current.observedAt) > parseIsoToMs_(snapshot.observedAt))) return;
+	roster.cwlRosterMembership = Object.assign({}, previous, { clanTag, [key]: snapshot });
 }
 
 // Build roster public lineup projection from members.
@@ -440,6 +455,8 @@ function buildRosterPublicLineupProjectionFromMembers_(rosterDataRaw, rosterRaw,
 		eventId: String(options.eventId || ""),
 		warIdentifier: String(options.warIdentifier || ""),
 		warState: String(options.warState || ""),
+		season: String(options.season || ""),
+		clanTag: normalizeTag_(roster.connectedClanTag),
 		authoritative: options.authoritative !== false,
 		stale: options.stale === true,
 		staleSince: String(options.staleSince || ""),
@@ -485,6 +502,10 @@ function setRosterPublicLineupProjection_(rosterRaw, projectionRaw) {
 		updatedAt: updatedAt,
 		players: active ? players : [],
 	};
+	if (trackingMode === "cwl") {
+		if (projection.season) roster.publicLineupProjection.season = String(projection.season);
+		if (projection.clanTag) roster.publicLineupProjection.clanTag = normalizeTag_(projection.clanTag);
+	}
 }
 
 // Retain the last authoritative participation projection during transient
@@ -589,6 +610,7 @@ function deriveRosterProjectionProtectionFromPrefetch_(rosterDataRaw, rosterIdRa
 			buildRosterPublicLineupProjectionFromMembers_(rosterData, roster, members, {
 				trackingMode: "cwl",
 				source: "cwlRuntime",
+				season: view.season,
 				eventId: buildPlayerWarEventId_("cwl", clanTag, warTag),
 				warIdentifier: warTag,
 				warState: state,
@@ -1858,6 +1880,7 @@ function syncClanRosterPoolCore_(rosterData, rosterId, optionsRaw) {
 		result = applyRegularWarRosterPoolSync_(ctx.rosterData, ctx.roster, source.members, nowIso, ownershipSnapshot);
 	} else {
 		result = applyRosterPoolSync_(ctx.rosterData, ctx.roster, source.members, source.sourceUsed, ownershipSnapshot, nowIso);
+		updateCwlRosterMembership_(ctx.roster, "clanMembers", sanitizeCwlMemberSnapshot_({ observedAt: nowIso, players: source.members }));
 	}
 	if (ctx.trackingMode === "cwl" && isCwlPreparationActive_(ctx.roster)) {
 		const lockedOutNewJoiners = result && typeof result === "object" ? lockNewCwlPreparationJoinersAsSubs_(ctx.roster, result.addedTags) : 0;
@@ -2011,6 +2034,7 @@ function syncClanTodayLineupCore_(rosterData, rosterId, optionsRaw) {
 
 	const cwlCoordinatorView = typeof getCwlCoordinatorClanViewFromOptions_ === "function" ? getCwlCoordinatorClanViewFromOptions_(options, ctx.clanTag) : null;
 	if (cwlCoordinatorView && typeof cwlCoordinatorView === "object") {
+		updateCwlRosterMembership_(ctx.roster, "registration", sanitizeCwlRegistrationSnapshot_(cwlCoordinatorView.registration));
 		const currentWar = cwlCoordinatorView.currentWar && typeof cwlCoordinatorView.currentWar === "object" ? cwlCoordinatorView.currentWar : null;
 		const members = Array.isArray(currentWar && currentWar.members) ? currentWar.members : [];
 		if (!currentWar || !members.length) {
@@ -2040,6 +2064,7 @@ function syncClanTodayLineupCore_(rosterData, rosterId, optionsRaw) {
 			buildRosterPublicLineupProjectionFromMembers_(ctx.rosterData, ctx.roster, members, {
 				trackingMode: "cwl",
 				source: "cwlRuntime",
+				season: cwlCoordinatorView.season,
 				eventId: buildPlayerWarEventId_("cwl", ctx.clanTag, currentWar.warTag),
 				warIdentifier: normalizeTag_(currentWar.warTag),
 				warState: normalizeWarState_(currentWar.state || currentWar.warState),
@@ -2104,6 +2129,7 @@ function syncClanTodayLineupCore_(rosterData, rosterId, optionsRaw) {
 			result: buildCwlLineupUnavailableNoopResult_(ctx.roster, "clanNotInLeagueGroup"),
 		};
 	}
+	updateCwlRosterMembership_(ctx.roster, "registration", getCwlRegistrationFromLeagueGroup_(leaguegroup, nowIso));
 	if (!Array.isArray(leaguegroup.warTags) || !leaguegroup.warTags.length) {
 		setRosterPublicLineupProjectionInactive_(ctx.roster, {
 			trackingMode: "cwl",
@@ -2144,6 +2170,7 @@ function syncClanTodayLineupCore_(rosterData, rosterId, optionsRaw) {
 		buildRosterPublicLineupProjectionFromMembers_(ctx.rosterData, ctx.roster, currentWar.members, {
 			trackingMode: "cwl",
 			source: "cwlCurrentWar",
+			season: leaguegroup.season,
 			eventId: buildPlayerWarEventId_("cwl", ctx.clanTag, currentWar.warTag),
 			warIdentifier: normalizeTag_(currentWar.warTag),
 			warState: normalizeWarState_(currentWar.state || currentWar.warState),

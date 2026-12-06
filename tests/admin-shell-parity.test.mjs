@@ -4,7 +4,7 @@ import test from "node:test";
 
 const readShell = (name) => fs.readFileSync(new URL("../cloudflarePages/" + name, import.meta.url), "utf8");
 const readScriptShell = () => fs.readFileSync(new URL("../script/Admin.html", import.meta.url), "utf8");
-const cloudflareClientScript = /client\.js\?v=20261206a-player-profile"/;
+const cloudflareClientScript = /client\.js\?v=20261206b-cwl-lineup"/;
 
 test("admin shells both expose the CWL preference apply controls", () => {
   const requiredTokens = [
@@ -69,13 +69,13 @@ test("admin shells expose the optimistic workspace skeleton", () => {
   const shells = [
     ["admin.html", readShell("admin.html"), cloudflareClientScript],
     ["console.html", readShell("console.html"), cloudflareClientScript],
-    ["script/Admin.html", readScriptShell(), /client\.js\?v=[^"]*20261130a-cwl-roster/],
+    ["script/Admin.html", readScriptShell(), /client\.js\?v=[^"]*20261206b-cwl-lineup/],
   ];
   for (const [name, html, clientScript] of shells) {
     assert.equal((html.match(/id="adminWorkspaceSkeleton"/g) || []).length, 1, name);
     assert.match(html, /class="admin-workspace-skeleton hidden"/, name);
     assert.match(html, /Verifying admin access and loading the workspace\./, name);
-    assert.match(html, /admin\.js\?v=[^"]*20261130a-cwl-roster/, name);
+    assert.match(html, /admin\.js\?v=[^"]*20261206b-cwl-lineup/, name);
     assert.match(html, /generator\.js\?v=[^"]*20261128a/, name);
     assert.match(html, clientScript, name);
   }
@@ -115,7 +115,7 @@ test("Cloudflare admin shells share the responsive command bar", () => {
     for (const icon of ["📥", "🔄", "🚀", "🌐"]) assert.ok(html.includes(icon), `${name} is missing ${icon}`);
     assert.match(html, /class="admin-command-footer hidden"/, name);
     assert.match(html, /@media \(max-width: 680px\)[\s\S]*?\.admin-command-tabs \{[\s\S]*?overflow-x: auto;/, name);
-    assert.match(html, /admin\.js\?v=20261130a-cwl-roster/, name);
+    assert.match(html, /admin\.js\?v=20261206b-cwl-lineup/, name);
     assert.equal((html.match(/id="publishState"/g) || []).length, 1, name);
     assert.equal((html.match(/id="publishStateTitle"/g) || []).length, 1, name);
     assert.equal((html.match(/id="publishStateDetail"/g) || []).length, 1, name);

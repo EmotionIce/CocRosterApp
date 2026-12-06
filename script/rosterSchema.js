@@ -29,7 +29,7 @@
 //
 // Roster-scoped war state is allowed only for active war/CWL behavior:
 // cwlStats, regularWar, warPerformance, publicLineupProjection, cwlPreparation
-// (including CWL-prep clan absence markers), and benchSuggestions.
+// (including CWL-prep clan absence markers), cwlRosterMembership, and benchSuggestions.
 //
 // Forbidden duplicate metric locations include metric-like fields on roster
 // players and any roster-scoped playerMetrics/metrics store. Global Clash/player
@@ -67,6 +67,7 @@ const ACTIVE_ROSTER_ALLOWED_ROSTER_WAR_STATE_FIELD_NAMES = [
 	"warPerformance",
 	"publicLineupProjection",
 	"cwlPreparation",
+	"cwlRosterMembership",
 	"benchSuggestions",
 ];
 
@@ -363,6 +364,33 @@ function sanitizePublicConfig_(raw) {
 	return Object.keys(out).length ? out : null;
 }
 
+// Keep only the game identity needed to display a member without a local player record.
+function sanitizeCwlMemberSnapshot_(snapshotRaw) {
+	const snapshot = snapshotRaw && typeof snapshotRaw === "object" ? snapshotRaw : {};
+	const observedAt = String(snapshot.observedAt || "").trim();
+	if (!(parseIsoToMs_(observedAt) > 0)) return null;
+	const players = mapApiMembers_(snapshot.players).map(({ tag, name, th }) => ({ tag, name, th }));
+	return { observedAt, players };
+}
+
+function sanitizeCwlRegistrationSnapshot_(snapshotRaw) {
+	const snapshot = sanitizeCwlMemberSnapshot_(snapshotRaw);
+	const season = String(snapshotRaw && snapshotRaw.season || "").trim();
+	if (!snapshot || !snapshot.players.length || !/^\d{4}-(0[1-9]|1[0-2])$/.test(season)) return null;
+	return Object.assign(snapshot, { season });
+}
+
+function sanitizeCwlRosterMembership_(membershipRaw, clanTag, prepActive) {
+	if (!membershipRaw || !clanTag || normalizeTag_(membershipRaw.clanTag) !== clanTag) return null;
+	const clanMembers = sanitizeCwlMemberSnapshot_(membershipRaw.clanMembers);
+	const registration = prepActive ? null : sanitizeCwlRegistrationSnapshot_(membershipRaw.registration);
+	if (!clanMembers && !registration) return null;
+	const membership = { clanTag };
+	if (clanMembers) membership.clanMembers = clanMembers;
+	if (registration) membership.registration = registration;
+	return membership;
+}
+
 // Sanitize roster public lineup projection.
 function sanitizeRosterPublicLineupProjection_(rawProjection, rosterPoolTagSetRaw, trackingModeRaw) {
 	if (!rawProjection || typeof rawProjection !== "object" || Array.isArray(rawProjection)) return null;
@@ -428,6 +456,12 @@ function sanitizeRosterPublicLineupProjection_(rawProjection, rosterPoolTagSetRa
 		updatedAt: updatedAt,
 		players: active ? players : [],
 	};
+	if (projectionTrackingMode === "cwl") {
+		const season = String(projection.season || "").trim();
+		const clanTag = normalizeTag_(projection.clanTag);
+		if (/^\d{4}-(0[1-9]|1[0-2])$/.test(season)) out.season = season;
+		if (clanTag) out.clanTag = clanTag;
+	}
 	const hasProjectionContent =
 		active ||
 		out.players.length > 0 ||
@@ -584,24 +618,31 @@ function validateRosterData_(data, optionsRaw) {
 			reserveTagSet: cwlReserveTagSet,
 			activePoolCount: cwlActivePoolCount,
 		});
+		const prepActive = trackingMode === "cwl" && !!(sanitizedCwlPreparation && sanitizedCwlPreparation.enabled);
+		const cwlRosterMembership = trackingMode === "cwl"
+			? sanitizeCwlRosterMembership_(r.cwlRosterMembership, connectedClanTag, prepActive)
+			: null;
 		let sanitizedPublicLineupProjection = sanitizeRosterPublicLineupProjection_(r.publicLineupProjection, rosterPoolTagSet, trackingMode);
 		if (!shouldKeepRosterPublicLineupProjection_(sanitizedPublicLineupProjection, trackingMode, sanitizedCwlPreparation)) {
 			sanitizedPublicLineupProjection = null;
 		}
-		const projectedRetentionTagSet = buildRosterPublicLineupProjectionTagSet_({
+		const additionalRetentionTagSet = buildRosterPublicLineupProjectionTagSet_({
 			trackingMode: trackingMode,
 			cwlPreparation: sanitizedCwlPreparation,
 			publicLineupProjection: sanitizedPublicLineupProjection,
 		});
+		Object.assign(additionalRetentionTagSet, buildCwlRegisteredTagSet_({
+			trackingMode, connectedClanTag, cwlRosterMembership, cwlStats: r.cwlStats,
+		}));
 		if (trackingMode === "cwl" && sanitizedCwlPreparation && sanitizedCwlPreparation.enabled && sanitizedCwlPreparation.excludedTagSet) {
 			const excludedTags = Object.keys(sanitizedCwlPreparation.excludedTagSet);
 			for (let j = 0; j < excludedTags.length; j++) {
 				const excludedTag = normalizeTag_(excludedTags[j]);
-				if (excludedTag) projectedRetentionTagSet[excludedTag] = true;
+				if (excludedTag) additionalRetentionTagSet[excludedTag] = true;
 			}
 		}
 		let sanitizedWarPerformance = sanitizeRosterWarPerformance_(r.warPerformance);
-		const retentionTagSet = buildHistoryRetentionTagSet_(rosterPoolTagSet, sanitizedWarPerformance, r.regularWar, new Date().toISOString(), projectedRetentionTagSet);
+		const retentionTagSet = buildHistoryRetentionTagSet_(rosterPoolTagSet, sanitizedWarPerformance, r.regularWar, new Date().toISOString(), additionalRetentionTagSet);
 		const sanitizedCwlStats = sanitizeRosterCwlStats_(r.cwlStats, retentionTagSet);
 		const sanitizedRegularWar = sanitizeRosterRegularWar_(r.regularWar, retentionTagSet);
 		sanitizedWarPerformance = backfillWarPerformanceFromLegacyRegularAggregate_(sanitizedWarPerformance, sanitizedRegularWar);
@@ -623,7 +664,7 @@ function validateRosterData_(data, optionsRaw) {
 		if (sanitizedWarPerformance) nextRoster.warPerformance = sanitizedWarPerformance;
 		if (sanitizedPublicLineupProjection) nextRoster.publicLineupProjection = sanitizedPublicLineupProjection;
 		if (sanitizedCwlPreparation) nextRoster.cwlPreparation = sanitizedCwlPreparation;
-		const prepActive = trackingMode === "cwl" && !!(sanitizedCwlPreparation && sanitizedCwlPreparation.enabled);
+		if (cwlRosterMembership) nextRoster.cwlRosterMembership = cwlRosterMembership;
 		if (prepActive) {
 			clearRosterBenchSuggestions_(nextRoster);
 			normalizeRosterSlots_(nextRoster);
