@@ -375,8 +375,8 @@ function sanitizeCwlMemberSnapshot_(snapshotRaw) {
 
 function sanitizeCwlRegistrationSnapshot_(snapshotRaw) {
 	const snapshot = sanitizeCwlMemberSnapshot_(snapshotRaw);
-	const season = String(snapshotRaw && snapshotRaw.season || "").trim();
-	if (!snapshot || !snapshot.players.length || !/^\d{4}-(0[1-9]|1[0-2])$/.test(season)) return null;
+	const season = getCwlRosterSeasonMonth_(snapshotRaw && snapshotRaw.season);
+	if (!snapshot || !snapshot.players.length || !season) return null;
 	return Object.assign(snapshot, { season });
 }
 
@@ -457,9 +457,9 @@ function sanitizeRosterPublicLineupProjection_(rawProjection, rosterPoolTagSetRa
 		players: active ? players : [],
 	};
 	if (projectionTrackingMode === "cwl") {
-		const season = String(projection.season || "").trim();
+		const season = getCwlRosterSeasonMonth_(projection.season);
 		const clanTag = normalizeTag_(projection.clanTag);
-		if (/^\d{4}-(0[1-9]|1[0-2])$/.test(season)) out.season = season;
+		if (season) out.season = season;
 		if (clanTag) out.clanTag = clanTag;
 	}
 	const hasProjectionContent =

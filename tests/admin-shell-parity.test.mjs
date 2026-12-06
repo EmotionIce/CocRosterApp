@@ -4,7 +4,7 @@ import test from "node:test";
 
 const readShell = (name) => fs.readFileSync(new URL("../cloudflarePages/" + name, import.meta.url), "utf8");
 const readScriptShell = () => fs.readFileSync(new URL("../script/Admin.html", import.meta.url), "utf8");
-const cloudflareClientScript = /client\.js\?v=20261206b-cwl-lineup"/;
+const cloudflareClientScript = /client\.js\?v=20261206c-cwl-season"/;
 
 test("admin shells both expose the CWL preference apply controls", () => {
   const requiredTokens = [
@@ -69,7 +69,7 @@ test("admin shells expose the optimistic workspace skeleton", () => {
   const shells = [
     ["admin.html", readShell("admin.html"), cloudflareClientScript],
     ["console.html", readShell("console.html"), cloudflareClientScript],
-    ["script/Admin.html", readScriptShell(), /client\.js\?v=[^"]*20261206b-cwl-lineup/],
+    ["script/Admin.html", readScriptShell(), /client\.js\?v=[^"]*20261206c-cwl-season/],
   ];
   for (const [name, html, clientScript] of shells) {
     assert.equal((html.match(/id="adminWorkspaceSkeleton"/g) || []).length, 1, name);

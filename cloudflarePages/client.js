@@ -1859,6 +1859,11 @@
         toStr(left && left.name).trim().localeCompare(toStr(right && right.name).trim()) ||
         normalizeClanTag(left && left.tag).localeCompare(normalizeClanTag(right && right.tag));
 
+    const getCwlRosterSeasonMonth = (value) => {
+        const season = toStr(value).trim();
+        return /^\d{4}-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?$/.test(season) ? season.slice(0, 7) : "";
+    };
+
     // Build the display from the live lineup, CWL registration, and actual clan membership.
     const buildRosterPublicDisplayModel = (rosterRaw, optionsRaw) => {
         const roster = rosterRaw && typeof rosterRaw === "object" ? rosterRaw : {};
@@ -2023,9 +2028,10 @@
             const clanTag = normalizeClanTag(roster.connectedClanTag);
             const registration = clanTag && membership && normalizeClanTag(membership.clanTag) === clanTag
                 ? membership.registration : null;
-            const statsSeason = toStr(roster.cwlStats && roster.cwlStats.season).trim();
-            const projectionSeason = projectionCompatible ? toStr(projection.season).trim() : "";
-            const registered = registration && toStr(registration.season) >= statsSeason && toStr(registration.season) >= projectionSeason
+            const statsSeason = getCwlRosterSeasonMonth(roster.cwlStats && roster.cwlStats.season);
+            const projectionSeason = projectionCompatible ? getCwlRosterSeasonMonth(projection.season) : "";
+            const registrationSeason = getCwlRosterSeasonMonth(registration && registration.season);
+            const registered = registrationSeason && registrationSeason >= statsSeason && registrationSeason >= projectionSeason
                 ? dedupePlayersByTag(registration.players) : [];
             hasCwlRegistration = registered.length > 0;
             if (hasCwlRegistration) {
@@ -2042,7 +2048,7 @@
                         canonicalRosterTitle: placement && placement.rosterTitle,
                     };
                 };
-                main = !projectionSeason || projectionSeason === registration.season
+                main = !projectionSeason || projectionSeason === registrationSeason
                     ? projectedMain.filter((player) => registeredTags.has(player.tag))
                     : [];
                 const lineupTags = new Set(main.map((player) => player.tag));

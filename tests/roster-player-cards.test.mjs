@@ -111,7 +111,8 @@ test("live CWL separates registered starters, registered reserves, and clan-only
       registration: { season: "2026-12", players: [active, reserve, home] },
       clanMembers: { players: [home, clanOnly] },
     },
-    publicLineupProjection: { active: true, season: "2026-12", players: [active, clanOnly] },
+    cwlStats: { season: "2026-12-02" },
+    publicLineupProjection: { active: true, season: "2026-12-02", players: [active, clanOnly] },
     benchSuggestions: {
       pairs: [{ outTag: active.tag, inTag: home.tag, reasonText: "Rewards" }, { outTag: active.tag, inTag: clanOnly.tag }],
       benchTags: [active.tag], swapInTags: [home.tag, clanOnly.tag, reserve.tag],

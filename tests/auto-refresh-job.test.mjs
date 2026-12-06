@@ -772,8 +772,9 @@ test("CWL refresh keeps game registration separate from clan presence and canoni
   }).rosterData;
   assert.deepEqual(playerTags(data.rosters[0].missing), [active.tag]);
 
-  const leaguegroup = buildOneRoundCwlLeagueGroup({ clanTag, season: "2026-12" });
+  const leaguegroup = buildOneRoundCwlLeagueGroup({ clanTag, season: "2026-12-02" });
   leaguegroup.clans[0].members = [active, reserve];
+  data.rosters[0].cwlStats = { season: leaguegroup.season };
   const lineup = backend.syncClanTodayLineupCore_(data, "main", {
     autoRefreshSnapshotMode: true,
     prefetchedLeaguegroupRawByClanTag: { [clanTag]: leaguegroup },
@@ -783,6 +784,7 @@ test("CWL refresh keeps game registration separate from clan presence and canoni
   const roster = lineup.rosterData.rosters[0];
   assert.deepEqual(playerTags(roster.cwlRosterMembership.clanMembers.players), [outsider.tag]);
   assert.deepEqual(playerTags(roster.cwlRosterMembership.registration.players), [active.tag, reserve.tag]);
+  assert.equal(roster.cwlRosterMembership.registration.season, "2026-12");
   assert.equal(roster.publicLineupProjection.season, "2026-12");
   assert.deepEqual(playerTags(roster.main), [active.tag]);
   assert.deepEqual(playerTags(roster.subs), [outsider.tag], "the clan-only member remains available to the app's player management");

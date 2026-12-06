@@ -45,14 +45,21 @@ function collectRosterPoolPlayers_(roster) {
 	return out;
 }
 
+// Game snapshots can identify a CWL season by its month or its start date.
+function getCwlRosterSeasonMonth_(seasonRaw) {
+	const season = String(seasonRaw || "").trim();
+	return /^\d{4}-(0[1-9]|1[0-2])(?:-(0[1-9]|[12]\d|3[01]))?$/.test(season) ? season.slice(0, 7) : "";
+}
+
 // Find the registered CWL cohort for this clan and season.
 function buildCwlRegisteredTagSet_(roster) {
 	const membership = roster && roster.cwlRosterMembership;
 	const registration = membership && membership.registration;
 	const clanTag = normalizeTag_(roster && roster.connectedClanTag);
-	const statsSeason = String(roster && roster.cwlStats && roster.cwlStats.season || "").trim();
+	const statsSeason = getCwlRosterSeasonMonth_(roster && roster.cwlStats && roster.cwlStats.season);
+	const registrationSeason = getCwlRosterSeasonMonth_(registration && registration.season);
 	if (getRosterTrackingMode_(roster) !== "cwl" || !clanTag || !registration ||
-		normalizeTag_(membership.clanTag) !== clanTag || registration.season < statsSeason ||
+		normalizeTag_(membership.clanTag) !== clanTag || !registrationSeason || registrationSeason < statsSeason ||
 		!Array.isArray(registration.players) || !registration.players.length) return null;
 	const out = {};
 	for (const player of registration.players) {
