@@ -66,7 +66,7 @@
     let globalLastUpdatedTimerId = 0;
     let globalLastUpdatedTimerValue = "";
     let warCountdownTimerId = 0;
-    let rosterHalftoneResizeObserver = null;
+    let rosterHalftoneCleanup = null;
     let landingHeaderResizeObserver = null;
     let landingScrollEffectsBound = false;
     let landingScrollRafId = 0;
@@ -3363,60 +3363,148 @@
         return clanStars > opponentStars ? "clan-leading" : "opponent-leading";
     };
 
-    const paintRosterWarHalftone = (canvas) => {
+    const prepareRosterWarHalftone = (canvas) => {
         const width = canvas.clientWidth;
         const height = canvas.clientHeight;
-        if (!width || !height) return;
+        if (!width || !height) return null;
         const context = canvas.getContext("2d");
-        if (!context) return;
+        if (!context) return null;
 
         const scale = Math.min(window.devicePixelRatio || 1, 3);
         canvas.width = Math.round(width * scale);
         canvas.height = Math.round(height * scale);
-        context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+        const scaleX = canvas.width / width;
+        const solidStart = Math.round(canvas.width * 0.54) / scaleX;
+        const pathWidth = solidStart + 6;
+        context.setTransform(scaleX, 0, 0, canvas.height / height, 0, 0);
         context.fillStyle = window.getComputedStyle(canvas).color;
+        context.fillRect(solidStart, 0, width - solidStart, height);
+        context.beginPath();
+        context.rect(0, 0, solidStart, height);
+        context.clip();
 
-        // Seed the scatter so resizing or refreshing does not add random flicker.
+        // Stagger the rows and keep their individual dots stable across repaints.
         let seed = canvas.parentElement.classList.contains("roster-war-team--opponent") ? 47 : 23;
         const jitter = () => {
             seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
             return seed / 4294967296 - 0.5;
         };
-        const solidStart = width * 0.54;
-        context.beginPath();
-        for (let x = 1.5; x < solidStart + 2;) {
-            const progress = Math.min(1, x / solidStart);
-            // The dots get closer and larger as they approach the solid section.
-            const spacing = 6.8 - 4.5 * progress;
-            const radius = 0.42 + 1.58 * progress ** 1.35;
-            const offset = spacing * (1 - 0.68 * progress);
-            for (let y = jitter() * spacing; y < height + spacing; y += spacing) {
-                const centerX = x + jitter() * offset;
-                const centerY = y + jitter() * offset;
-                const dotRadius = radius * (1 + jitter() * 0.34);
-                context.moveTo(centerX + dotRadius, centerY);
-                context.arc(centerX, centerY, dotRadius, 0, 2 * Math.PI);
+        const dots = [];
+        const columns = Math.ceil(pathWidth / 4.4);
+        const columnSpacing = pathWidth / columns;
+        const rowSpacing = 2.1;
+        for (let y = 0; y < height + rowSpacing; y += rowSpacing) {
+            const stagger = jitter() + 0.5;
+            for (let column = 0; column < columns; column++) {
+                dots.push({
+                    along: (pathWidth + (column + stagger + jitter() * 0.6) * columnSpacing) % pathWidth,
+                    y,
+                    drift: jitter() * rowSpacing * 1.3,
+                    size: 1 + jitter() * 0.22,
+                });
             }
-            x += spacing * (1 + 0.3 * jitter());
         }
-        context.rect(solidStart, 0, width - solidStart, height);
+        return { context, height, pathWidth, solidStart, dots };
+    };
+
+    const paintRosterWarHalftone = (field, timeMs) => {
+        const { context, height, pathWidth, solidStart, dots } = field;
+        const offset = (timeMs * 0.0045) % pathWidth;
+        context.clearRect(0, 0, solidStart, height);
+        context.beginPath();
+        for (const dot of dots) {
+            const position = ((dot.along - offset + pathWidth) % pathWidth) / pathWidth;
+            // Compress the spacing towards the solid plate, and wrap dots beyond both visible edges.
+            const x = pathWidth * position * (1.74 - 0.74 * position) - 3;
+            const progress = Math.max(0, Math.min(1, x / solidStart));
+            const radius = (0.70 + 0.57 * progress) * dot.size;
+            if (x + radius <= 0 || x - radius >= solidStart) continue;
+            const y = dot.y + dot.drift * (1 - 0.64 * progress);
+            context.moveTo(x + radius, y);
+            context.arc(x, y, radius, 0, 2 * Math.PI);
+        }
         context.fill();
     };
 
+    const stopRosterWarHalftones = () => {
+        rosterHalftoneCleanup?.();
+        rosterHalftoneCleanup = null;
+    };
+
     const observeRosterWarHalftones = (target) => {
-        rosterHalftoneResizeObserver?.disconnect();
+        stopRosterWarHalftones();
         const canvases = target.querySelectorAll("canvas.roster-war-team__halftone");
         if (!canvases.length) return;
-        if (typeof window.ResizeObserver !== "function") {
-            canvases.forEach(paintRosterWarHalftone);
-            return;
-        }
-        if (!rosterHalftoneResizeObserver) {
-            rosterHalftoneResizeObserver = new window.ResizeObserver((entries) => {
-                entries.forEach(({ target: canvas }) => paintRosterWarHalftone(canvas));
+
+        const fields = new Map();
+        const visible = new Set();
+        const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+        const canAnimate = typeof window.IntersectionObserver === "function" && typeof window.requestAnimationFrame === "function";
+        let frameId = 0;
+        let lastPaintAt = -Infinity;
+        let disposed = false;
+
+        const resize = (canvas) => {
+            if (disposed) return;
+            const field = prepareRosterWarHalftone(canvas);
+            if (!field) {
+                fields.delete(canvas);
+                return;
+            }
+            fields.set(canvas, field);
+            paintRosterWarHalftone(field, canAnimate && !motion?.matches ? window.performance.now() : 0);
+        };
+        const shouldAnimate = () => !disposed && visible.size > 0 && !document.hidden && !motion?.matches;
+        const draw = (timeMs) => {
+            frameId = 0;
+            if (!shouldAnimate()) return;
+            if (timeMs - lastPaintAt >= 32) {
+                lastPaintAt = timeMs;
+                for (const canvas of visible) {
+                    const field = fields.get(canvas);
+                    if (field) paintRosterWarHalftone(field, timeMs);
+                }
+            }
+            frameId = window.requestAnimationFrame(draw);
+        };
+        const stopFrame = () => {
+            if (!frameId) return;
+            window.cancelAnimationFrame(frameId);
+            frameId = 0;
+        };
+        const syncAnimation = () => {
+            if (!shouldAnimate()) stopFrame();
+            else if (!frameId) frameId = window.requestAnimationFrame(draw);
+        };
+
+        const resizeObserver = typeof window.ResizeObserver === "function"
+            ? new window.ResizeObserver((entries) => {
+                entries.forEach(({ target: canvas }) => resize(canvas));
+            }) : null;
+        const visibilityObserver = canAnimate ? new window.IntersectionObserver((entries) => {
+            entries.forEach(({ target: canvas, isIntersecting }) => {
+                if (isIntersecting) visible.add(canvas);
+                else visible.delete(canvas);
             });
+            syncAnimation();
+        }) : null;
+        for (const canvas of canvases) {
+            if (resizeObserver) resizeObserver.observe(canvas);
+            else resize(canvas);
+            visibilityObserver?.observe(canvas);
         }
-        canvases.forEach((canvas) => rosterHalftoneResizeObserver.observe(canvas));
+        if (visibilityObserver) {
+            document.addEventListener("visibilitychange", syncAnimation);
+            motion?.addEventListener?.("change", syncAnimation);
+        }
+        rosterHalftoneCleanup = () => {
+            disposed = true;
+            resizeObserver?.disconnect();
+            visibilityObserver?.disconnect();
+            stopFrame();
+            document.removeEventListener("visibilitychange", syncAnimation);
+            motion?.removeEventListener?.("change", syncAnimation);
+        };
     };
 
     // Render one live war countdown badge.
@@ -9833,7 +9921,7 @@
     const renderRostersLoadingState = () => {
         const target = $("#rosters");
         if (!target) return;
-        rosterHalftoneResizeObserver?.disconnect();
+        stopRosterWarHalftones();
         renderRosterNavigator([], []);
         target.textContent = "";
         for (let i = 0; i < 3; i++) {

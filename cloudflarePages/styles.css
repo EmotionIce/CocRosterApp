@@ -10824,7 +10824,7 @@ body:not(.admin-shell-page) .roster-war-team > *{
 }
 
 body:not(.admin-shell-page) .roster-war-team > .roster-war-team__halftone{
-  --inner-fade:linear-gradient(90deg, #000 54%, rgba(0,0,0,.86) 65%, rgba(0,0,0,.28) 86%, transparent 100%);
+  --inner-fade:linear-gradient(90deg, #000, rgba(0,0,0,.96) 30%, rgba(0,0,0,.86) 54%, rgba(0,0,0,.74) 65%, rgba(0,0,0,.24) 86%, transparent);
   position:absolute;
   z-index:1;
   top:4px;
@@ -10832,7 +10832,7 @@ body:not(.admin-shell-page) .roster-war-team > .roster-war-team__halftone{
   width:100%;
   height:calc(100% - 8px);
   pointer-events:none;
-  opacity:.31;
+  opacity:.36;
   clip-path:polygon(0 0, calc(100% - 11px) 0, 100% 50%, calc(100% - 11px) 100%, 0 100%);
   -webkit-mask-image:var(--inner-fade);
   mask-image:var(--inner-fade);
