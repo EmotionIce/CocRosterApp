@@ -7053,17 +7053,22 @@
 
     const renderRosterSuggestionBanner = (suggestions) => {
         const { pairs, swapCount, updatedAtLabel, needsRewardsCount } = suggestions;
+        const isAdminMode = !!window.ROSTER_ADMIN_MODE;
         const banner = el(pairs.length ? "details" : "div", "roster-suggestion-banner" +
-            (pairs.length ? " roster-suggestion-banner--collapsible" : "") + (swapCount ? "" : " is-empty"));
+            (pairs.length ? " roster-suggestion-banner--collapsible" : "") +
+            (isAdminMode ? "" : " roster-suggestion-banner--compact") + (swapCount ? "" : " is-empty"));
         const copy = el("div", "roster-suggestion-banner__copy");
-        copy.appendChild(el("div", "roster-suggestion-banner__eyebrow", "Saved bench suggestions"));
-        copy.appendChild(el("div", "roster-suggestion-banner__title", swapCount
+        const title = swapCount
             ? swapCount + " " + pluralize(swapCount, "swap", "swaps") + " pending"
-            : "No swaps currently suggested"));
-        const meta = [];
-        if (updatedAtLabel) meta.push("Updated " + updatedAtLabel);
-        if (needsRewardsCount) meta.push(needsRewardsCount + " players still need stars");
-        if (meta.length) copy.appendChild(el("div", "roster-suggestion-banner__meta", meta.join(" • ")));
+            : "No swaps currently suggested";
+        copy.appendChild(el("div", "roster-suggestion-banner__eyebrow", isAdminMode ? "Saved bench suggestions" : title));
+        if (isAdminMode) {
+            copy.appendChild(el("div", "roster-suggestion-banner__title", title));
+            const meta = [];
+            if (updatedAtLabel) meta.push("Updated " + updatedAtLabel);
+            if (needsRewardsCount) meta.push(needsRewardsCount + " players still need stars");
+            if (meta.length) copy.appendChild(el("div", "roster-suggestion-banner__meta", meta.join(" • ")));
+        }
         if (!pairs.length) {
             banner.appendChild(copy);
             return banner;
@@ -7391,6 +7396,48 @@
         };
     };
 
+    const buildDiscordCopyControl = (discordHandle) => {
+        const control = document.createDocumentFragment();
+        const button = el("button", "player-discord-copy");
+        button.type = "button";
+        button.title = "Copy Discord name";
+        button.setAttribute("aria-label", "Copy Discord name " + discordHandle);
+        const icon = el("span", "player-discord-copy__icon");
+        icon.setAttribute("aria-hidden", "true");
+        button.appendChild(icon);
+        const status = el("span", "player-discord-copy__status");
+        status.setAttribute("role", "status");
+        control.appendChild(button);
+        control.appendChild(status);
+
+        let copyPending = false;
+        let resetTimer = 0;
+        button.addEventListener("click", async () => {
+            if (copyPending) return;
+            copyPending = true;
+            let copied = false;
+            try {
+                await navigator.clipboard.writeText(discordHandle);
+                copied = true;
+            } catch {
+                // Browsers can deny clipboard access.
+            }
+            copyPending = false;
+            clearTimeout(resetTimer);
+            button.dataset.copyResult = copied ? "success" : "error";
+            icon.textContent = copied ? "✓" : "!";
+            status.textContent = copied ? "Discord name copied." : "Could not copy Discord name.";
+            button.title = status.textContent;
+            resetTimer = setTimeout(() => {
+                delete button.dataset.copyResult;
+                icon.textContent = "";
+                status.textContent = "";
+                button.title = "Copy Discord name";
+            }, 1800);
+        });
+        return control;
+    };
+
     // Render player card.
     const renderPlayerCard = (rawPlayer, ctx) => {
         const context = ctx && typeof ctx === "object" ? ctx : {};
@@ -7532,6 +7579,7 @@
         }
         if (discordHandle) {
             discordLine.appendChild(el("span", "player-discord-text", discordHandle));
+            if (!window.ROSTER_ADMIN_MODE) discordLine.appendChild(buildDiscordCopyControl(discordHandle));
         } else {
             discordLine.setAttribute("aria-label", "No Discord set");
         }

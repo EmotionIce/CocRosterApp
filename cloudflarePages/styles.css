@@ -1403,7 +1403,7 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-pl
   padding-right:8px;
   gap:5px;
   color:#85837f;
-  font-size:10px;
+  font-size:11px;
   line-height:1.1;
 }
 
@@ -1417,7 +1417,80 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-pl
 
 body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-discord-text{
   min-width:0;
-  color:#85837f;
+  color:#a7a39b;
+}
+
+.player-discord-copy{
+  display:inline-grid;
+  place-items:center;
+  flex:0 0 24px;
+  width:24px;
+  height:24px;
+  margin-inline-start:-3px;
+  padding:0;
+  border:0;
+  border-radius:4px;
+  background:transparent;
+  color:#9faaa7;
+  cursor:pointer;
+}
+
+.player-discord-copy:hover,
+.player-discord-copy[data-copy-result="success"]{
+  color:#a7eee1;
+  background:rgba(110,214,198,.09);
+}
+
+.player-discord-copy[data-copy-result="error"]{
+  color:#edc382;
+}
+
+.player-discord-copy:focus-visible{
+  outline:1px solid var(--turtle-teal, #6ed6c6);
+  outline-offset:-2px;
+}
+
+.player-discord-copy__icon{
+  position:relative;
+  display:grid;
+  place-items:center;
+  width:14px;
+  height:14px;
+  font-size:13px;
+  font-weight:700;
+  line-height:1;
+}
+
+.player-discord-copy__icon:empty::before,
+.player-discord-copy__icon:empty::after{
+  content:"";
+  position:absolute;
+  width:8px;
+  height:8px;
+  border:1px solid currentColor;
+  border-radius:2px;
+}
+
+.player-discord-copy__icon:empty::before{
+  top:2px;
+  left:2px;
+  border-right-color:transparent;
+  border-bottom-color:transparent;
+  opacity:.75;
+}
+
+.player-discord-copy__icon:empty::after{
+  top:5px;
+  left:5px;
+}
+
+.player-discord-copy__status{
+  position:absolute;
+  width:1px;
+  height:1px;
+  overflow:hidden;
+  clip-path:inset(50%);
+  white-space:nowrap;
 }
 
 body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-badge{
@@ -8502,6 +8575,11 @@ body.admin-shell-page .admin-overlay-panel{
   cursor:pointer;
 }
 
+.roster-suggestion-banner--compact .roster-suggestion-banner__summary,
+.roster-suggestion-banner--compact > .roster-suggestion-banner__copy{
+  padding:7px 11px;
+}
+
 .roster-suggestion-banner__summary::-webkit-details-marker{
   display:none;
 }
@@ -10941,12 +11019,20 @@ body:not(.admin-shell-page) .roster-war-team > *{
 body:not(.admin-shell-page) .roster-war-team > .roster-war-team__halftone{
   --halftone-direction:to right;
   --halftone-fade:linear-gradient(var(--halftone-direction), #000, rgba(0,0,0,.75) 16%, transparent 54%);
+  --halftone-grain:radial-gradient(circle, currentColor .38px, transparent .81px);
+  --halftone-speck:radial-gradient(circle, currentColor .53px, transparent .98px);
   position:absolute;
   z-index:0;
   inset:3px 0;
   pointer-events:none;
-  background:radial-gradient(circle, currentColor .72px, transparent 1.22px) 0 0/5px 5px;
-  opacity:.47;
+  background:
+    var(--halftone-grain) 2px 3px/11px 17px,
+    var(--halftone-speck) 7px 2px/17px 13px,
+    var(--halftone-grain) 3px 11px/13px 19px,
+    var(--halftone-grain) 11px 7px/19px 11px,
+    var(--halftone-speck) 4px 13px/23px 17px,
+    var(--halftone-grain) 14px 4px/17px 19px;
+  opacity:.56;
   -webkit-mask-image:var(--halftone-fade);
   mask-image:var(--halftone-fade);
 }

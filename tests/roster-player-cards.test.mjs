@@ -9,9 +9,9 @@ const styleStart = stylesCode.indexOf("/* Public roster player rows: dense warm-
 const styleEnd = stylesCode.indexOf("/* TURTLE public Home redesign", styleStart);
 const playerCardStyles = stylesCode.slice(styleStart, styleEnd);
 
-const loadRosterCardInternals = (window = {}) => {
+const loadRosterCardInternals = (window = {}, overrides = {}) => {
   const makeElement = (tagName) => ({
-    tagName, children: [], attributes: {}, dataset: {}, className: "",
+    tagName, children: [], attributes: {}, dataset: {}, listeners: {}, className: "",
     get childNodes() { return this.children; },
     get classList() {
       return {
@@ -21,7 +21,7 @@ const loadRosterCardInternals = (window = {}) => {
         },
       };
     },
-    addEventListener() {},
+    addEventListener(name, handler) { this.listeners[name] = handler; },
     setAttribute(name, value) { this.attributes[name] = value; },
     appendChild(child) { this.children.push(child); return child; },
   });
@@ -32,6 +32,7 @@ const loadRosterCardInternals = (window = {}) => {
       createElementNS: (_namespace, name) => makeElement(name),
       createDocumentFragment: () => makeElement("#fragment"),
     },
+    ...overrides,
   };
   const marker = '    markBootTiming("shell-boot-start");';
   assert.ok(clientCode.includes(marker));
@@ -116,6 +117,7 @@ test("live CWL separates registered starters, registered reserves, and clan-only
     benchSuggestions: {
       pairs: [{ outTag: active.tag, inTag: home.tag, reasonText: "Rewards" }, { outTag: active.tag, inTag: clanOnly.tag }],
       benchTags: [active.tag], swapInTags: [home.tag, clanOnly.tag, reserve.tag],
+      updatedAt: "2026-12-07T21:17:43Z", result: { needsRewardsCount: 14 },
     },
   };
   for (const adminMode of [false, true]) {
@@ -130,7 +132,10 @@ test("live CWL separates registered starters, registered reserves, and clan-only
     assert.deepEqual(nodes.filter(node => node.className === "roster-head-metric__value").map(node => node.textContent), ["1", "2", "1"]);
     assert.equal(nodes.filter(node => node.className.includes("suggest-bench")).length, 1);
     assert.equal(nodes.filter(node => node.className.includes("suggest-in")).length, 1);
-    assert.ok(nodes.some(node => node.textContent === "Saved bench suggestions"));
+    assert.equal(nodes.find(node => node.className === "roster-suggestion-banner__eyebrow")?.textContent,
+      adminMode ? "Saved bench suggestions" : "1 swap pending");
+    assert.equal(nodes.some(node => node.className === "roster-suggestion-banner__meta"), adminMode);
+    assert.ok(nodes.some(node => node.textContent === "View swaps"));
     assert.ok(nodes.some(node => node.textContent === "Active away → Reserve home"));
     assert.equal(nodes.filter(node => node.className.includes("player-cwl--days")).length, 3);
 
@@ -145,6 +150,41 @@ test("live CWL separates registered starters, registered reserves, and clan-only
     assert.equal(betweenWars.main.length, 0);
     assert.equal(betweenWars.subs.length, 3);
   }
+});
+
+test("copies the displayed Discord name and reports clipboard results", async () => {
+  const copiedNames = [];
+  let permissionDenied = false;
+  let reset;
+  const { renderRosterCard } = loadRosterCardInternals({}, {
+    navigator: { clipboard: { async writeText(value) {
+      if (permissionDenied) throw new Error("Clipboard denied");
+      copiedNames.push(value);
+    } } },
+    setTimeout(callback) { reset = callback; return 1; },
+    clearTimeout() { reset = undefined; },
+  });
+  const nodes = getNodes(renderRosterCard({ id: "turtle", title: "Turtle", main: [
+    { tag: "#P0L", name: "Dodgy", discord: "dodgysdd" },
+    { tag: "#Y0L", name: "Other" },
+  ] }));
+  const buttons = nodes.filter(node => node.className === "player-discord-copy");
+  assert.equal(buttons.length, 1);
+  const [button] = buttons;
+  const shownName = nodes.find(node => node.className === "player-discord-text").textContent;
+  const status = nodes.find(node => node.className === "player-discord-copy__status");
+  assert.equal(button.attributes["aria-label"], "Copy Discord name " + shownName);
+  await button.listeners.click();
+  assert.deepEqual(copiedNames, [shownName]);
+  assert.equal(button.dataset.copyResult, "success");
+  assert.equal(status.textContent, "Discord name copied.");
+  reset();
+  assert.equal(button.dataset.copyResult, undefined);
+
+  permissionDenied = true;
+  await button.listeners.click();
+  assert.equal(button.dataset.copyResult, "error");
+  assert.equal(status.textContent, "Could not copy Discord name.");
 });
 
 test("player profiles render a loading screen for both war modes", () => {
