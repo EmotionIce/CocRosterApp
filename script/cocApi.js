@@ -753,6 +753,7 @@ function mapCurrentRegularWarFromApiData_(clanTagRaw, warRaw) {
 		},
 		clanTag,
 	);
+	const attackStanding = buildWarAttackStanding_(warObj.teamSize, warObj.attacksPerMember, clanSide, opponentSide);
 	const currentWarMeta = {
 		warKey: warKey,
 		available: true,
@@ -766,6 +767,7 @@ function mapCurrentRegularWarFromApiData_(clanTagRaw, warRaw) {
 		opponentTag: opponentTag,
 		opponentName: String(opponentSide && opponentSide.name != null ? opponentSide.name : ""),
 		opponentStars: toNonNegativeInt_(opponentSide && opponentSide.stars),
+		...(attackStanding ? { attackStanding } : {}),
 		preparationStartTime: preparationStartTime,
 		startTime: startTime,
 		endTime: endTime,

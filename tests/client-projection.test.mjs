@@ -297,6 +297,7 @@ test("presents regular and CWL preparation wars with opponents and start countdo
       state: "preparation",
       clanName: "Turtle",
       clanStars: 0,
+      attackStanding: { attacksAllowed: 30, clanAttacks: 0, opponentAttacks: 0 },
       opponentName: "Rivals",
       opponentStars: 0,
       starStandingAvailable: true,
@@ -307,8 +308,10 @@ test("presents regular and CWL preparation wars with opponents and start countdo
       phaseLabel: "Preparation day",
       clanName: "Turtle",
       clanStars: 0,
+      clanAttackProgress: "",
       opponentName: "Rivals",
       opponentStars: 0,
+      opponentAttackProgress: "",
       scoreAvailable: false,
       countdownKind: "starts",
       countdownTargetAt: "2026-07-17T18:00:00.000Z",
@@ -327,6 +330,37 @@ test("presents regular and CWL preparation wars with opponents and start countdo
   assert.equal(cwl.opponentName, "#OPP");
   assert.equal(cwl.countdownKind, "starts");
   assert.equal(cwl.scoreAvailable, false);
+});
+
+test("presents live war attack progress and keeps older scores with missing attack counts", () => {
+  const { getRosterCurrentWarPresentation } = loadClientInternals();
+  const currentWar = {
+    state: "inwar",
+    clanStars: 22,
+    opponentStars: 0,
+    starStandingAvailable: true,
+    endTime: "20261207T120000.000Z",
+  };
+  const cwl = getRosterCurrentWarPresentation("cwl", {}, {
+    currentWar: { ...currentWar, attackStanding: { attacksAllowed: 15, clanAttacks: 8, opponentAttacks: 0 } },
+  });
+  assert.equal(cwl.countdownKind, "ends");
+  assert.equal(cwl.countdownTargetAt, currentWar.endTime);
+  assert.equal(cwl.clanAttackProgress, "8/15");
+  assert.equal(cwl.opponentAttackProgress, "0/15");
+
+  const regular = getRosterCurrentWarPresentation("regularWar", {
+    ...currentWar,
+    attackStanding: { attacksAllowed: 30, clanAttacks: 8 },
+  }, {});
+  assert.equal(regular.clanAttackProgress, "8/30");
+  assert.equal(regular.opponentAttackProgress, "");
+
+  const legacy = getRosterCurrentWarPresentation("regularWar", { ...currentWar, endTime: "unavailable" }, {});
+  assert.equal(legacy.scoreAvailable, true);
+  assert.equal(legacy.clanAttackProgress, "");
+  assert.equal(legacy.opponentAttackProgress, "");
+  assert.equal(legacy.countdownTargetAt, "");
 });
 
 const makeMemoryIndexedDb = () => {

@@ -4707,6 +4707,7 @@ function sanitizeCwlRuntimeContribution_(contributionRaw) {
 					: null,
 		});
 	}
+	const attackStanding = sanitizeWarAttackStanding_(contribution.attackStanding);
 	return {
 		warTag: normalizeTag_(contribution.warTag),
 		clanTag: normalizeTag_(contribution.clanTag),
@@ -4716,6 +4717,7 @@ function sanitizeCwlRuntimeContribution_(contributionRaw) {
 		opponentName: String(contribution.opponentName == null ? "" : contribution.opponentName),
 		opponentStars: toNonNegativeInt_(contribution.opponentStars),
 		starStandingAvailable: toBooleanFlag_(contribution.starStandingAvailable),
+		...(attackStanding ? { attackStanding } : {}),
 		roundIndex: toNonNegativeInt_(contribution.roundIndex),
 		state: normalizeWarState_(contribution.state),
 		startTime: sanitizeSeasonEventTimestampOrEmpty_(contribution.startTime),
@@ -5608,6 +5610,7 @@ function buildCwlRuntimeContributionFromWar_(warRaw, warTagRaw, clanTagRaw, grou
 		opponentName: currentWar ? currentWar.opponentName : String(sides.opponentSide && sides.opponentSide.name != null ? sides.opponentSide.name : ""),
 		opponentStars: currentWar ? currentWar.opponentStars : toNonNegativeInt_(sides.opponentSide && sides.opponentSide.stars),
 		starStandingAvailable: !!currentWar,
+		attackStanding: currentWar && currentWar.attackStanding,
 		roundIndex: toNonNegativeInt_(roundIndexRaw),
 		state: state,
 		startTime: sanitizeSeasonEventTimestampOrEmpty_(war.startTime || war.preparationStartTime),
@@ -6151,6 +6154,7 @@ function buildCwlRuntimeViews_(runtimeRaw, clanTagsRaw) {
 					opponentName: contribution.opponentName,
 					opponentStars: contribution.opponentStars,
 					starStandingAvailable: contribution.starStandingAvailable,
+					attackStanding: contribution.attackStanding,
 					startTime: contribution.startTime,
 					endTime: contribution.endTime,
 				};

@@ -69,7 +69,18 @@ test('CWL runtime keeps today completed independently of tomorrow preparation, e
   assert.equal(view.reminderWar.byTag[PLAYER].attacksRemaining, 0);
   assert.equal(view.aggregateByTag[PLAYER].currentWarAttackPending, 1, 'season aggregation cannot influence reminders');
   const sanitized = backend.sanitizeRosterCwlStats_({ currentWar: view.currentWar, reminderWar: view.reminderWar, byTag: {} }, {});
+  assert.deepEqual({ ...sanitized.currentWar.attackStanding }, { attacksAllowed: 1, clanAttacks: 1, opponentAttacks: 0 });
   assert.equal(sanitized.reminderWar.byTag[PLAYER].attacksRemaining, 0, 'full war lineup survives roster-local retention filtering');
+});
+
+test('war attack counts can use a complete lineup when the side total is absent', () => {
+  const backend = load();
+  const value = war();
+  delete value.clan.attacks;
+  delete value.opponent.attacks;
+  value.opponent.members = [];
+  const currentWar = backend.buildCwlCurrentWarFromWar_(value, '#YYQUP', CLAN, 0);
+  assert.deepEqual({ ...currentWar.attackStanding }, { attacksAllowed: 1, clanAttacks: 1 });
 });
 
 test('authenticated verification reads one exact live war without cached fallback or state writes', () => {

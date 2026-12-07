@@ -14,6 +14,7 @@ test("renders a three-band roster header with a live or preparation matchup", ()
   assert.match(clientCode, /buildMatchupSide\("clan"/);
   assert.match(clientCode, /buildMatchupSide\("opponent"/);
   assert.match(clientCode, /roster-war-versus__label/);
+  assert.match(clientCode, /roster-war-team__attacks/);
   assert.match(clientCode, /currentWarPresentation\.phaseLabel/);
   assert.match(clientCode, /currentWarPresentation\.scoreAvailable/);
   assert.match(clientCode, /roster-head__compact/);
@@ -52,7 +53,8 @@ test("keeps the default header lean and animates to a one-row mobile dock", () =
   assert.match(headerStyles, /\.roster-war-clock__value\{[\s\S]*font-variant-numeric:tabular-nums/);
   assert.match(headerStyles, /@media \(max-width: 959px\)[\s\S]*position:sticky;[\s\S]*top:var\(--roster-card-sticky-top/);
   assert.match(headerStyles, /\.roster-head\.is-stuck \.roster-head__compact\{[\s\S]*max-height:48px/);
-  assert.match(headerStyles, /\.roster-head\.is-stuck \.roster-head__top,[\s\S]*max-height:0/);
+  assert.match(headerStyles, /\.roster-head__details\{\s*display:grid;\s*grid-template-rows:1fr/);
+  assert.match(headerStyles, /\.roster-head\.is-stuck \.roster-head__details\{\s*grid-template-rows:0fr/);
 });
 
 test("renders result-aware score wedges with a fading split glow", () => {

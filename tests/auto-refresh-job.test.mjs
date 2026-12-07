@@ -534,7 +534,7 @@ const buildCurrentCwlEventDb = () => ({
   },
 });
 
-test("regular-war star standing is oriented to the tracked clan and survives roster validation", () => {
+test("regular-war stars and attacks are oriented to the tracked clan and survive roster validation", () => {
   const backend = loadBackend();
   const mapped = backend.mapCurrentRegularWarFromApiData_("#2LUCULP", {
     state: "inWar",
@@ -542,8 +542,8 @@ test("regular-war star standing is oriented to the tracked clan and survives ros
     attacksPerMember: 2,
     startTime: "2026-07-15T18:00:00.000Z",
     endTime: "2026-07-16T18:00:00.000Z",
-    clan: { tag: "#9PYLQG", name: "Other", stars: 18, members: [] },
-    opponent: { tag: "#2LUCULP", name: "Tracked", stars: 21, members: [] },
+    clan: { tag: "#9PYLQG", name: "Other", stars: 18, attacks: 6, members: [] },
+    opponent: { tag: "#2LUCULP", name: "Tracked", stars: 21, attacks: 8, members: [] },
   });
   assert.deepEqual(
     {
@@ -568,6 +568,7 @@ test("regular-war star standing is oriented to the tracked clan and survives ros
   const currentWar = backend.validateRosterData_(data).rosters[0].regularWar.currentWar;
   assert.equal(currentWar.clanStars, 21);
   assert.equal(currentWar.opponentStars, 18);
+  assert.deepEqual({ ...currentWar.attackStanding }, { attacksAllowed: 30, clanAttacks: 8, opponentAttacks: 6 });
   assert.equal(currentWar.starStandingAvailable, true);
   assert.equal(currentWar.endTime, "2026-07-16T18:00:00.000Z");
 });

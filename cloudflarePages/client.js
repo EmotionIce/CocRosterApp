@@ -3308,19 +3308,6 @@
         return minutes + "min";
     };
 
-    // Build a countdown descriptor from regular-war metadata.
-    const getRegularWarCountdownDescriptor = (currentWarRaw) => {
-        const currentWar = currentWarRaw && typeof currentWarRaw === "object" ? currentWarRaw : {};
-        const state = toStr(currentWar.state || currentWar.warState).trim().toLowerCase();
-        if (state === "preparation") {
-            return { kind: "starts", targetAt: toStr(currentWar.startTime).trim() };
-        }
-        if (state === "inwar") {
-            return { kind: "ends", targetAt: toStr(currentWar.endTime).trim() };
-        }
-        return null;
-    };
-
     // Build the live/preparation war model shared by regular-war and CWL roster headers.
     const getRosterCurrentWarPresentation = (trackingModeRaw, regularWarCurrentRaw, cwlStatsRaw) => {
         const trackingMode = toStr(trackingModeRaw).trim() === "regularWar" ? "regularWar" : "cwl";
@@ -3332,17 +3319,26 @@
         if (state !== "preparation" && state !== "inwar") return null;
         const clanName = toStr(currentWar.clanName).trim() || normalizeClanTag(currentWar.clanTag) || "Clan";
         const opponentName = toStr(currentWar.opponentName).trim() || normalizeClanTag(currentWar.opponentTag) || "Opponent";
-        const countdown = getRegularWarCountdownDescriptor(currentWar);
+        const isPreparation = state === "preparation";
+        const countdownTargetAt = toStr(isPreparation ? currentWar.startTime : currentWar.endTime).trim();
+        const hasCountdown = parseWarTimestampMs(countdownTargetAt) > 0;
+        const scoreAvailable = !isPreparation && currentWar.starStandingAvailable === true;
+        const attackStanding = currentWar.attackStanding || {};
+        const { attacksAllowed } = attackStanding;
+        const formatAttackProgress = (used) => scoreAvailable && Number.isSafeInteger(attacksAllowed) && attacksAllowed > 0
+            && Number.isInteger(used) && used >= 0 && used <= attacksAllowed ? used + "/" + attacksAllowed : "";
         return {
             state,
-            phaseLabel: state === "preparation" ? "Preparation day" : "War day",
+            phaseLabel: isPreparation ? "Preparation day" : "War day",
             clanName,
             clanStars: toNonNegativeInt(currentWar.clanStars),
+            clanAttackProgress: formatAttackProgress(attackStanding.clanAttacks),
             opponentName,
             opponentStars: toNonNegativeInt(currentWar.opponentStars),
-            scoreAvailable: state === "inwar" && currentWar.starStandingAvailable === true,
-            countdownKind: countdown ? countdown.kind : "",
-            countdownTargetAt: countdown ? countdown.targetAt : "",
+            opponentAttackProgress: formatAttackProgress(attackStanding.opponentAttacks),
+            scoreAvailable,
+            countdownKind: hasCountdown ? (isPreparation ? "starts" : "ends") : "",
+            countdownTargetAt: hasCountdown ? countdownTargetAt : "",
         };
     };
 
@@ -3368,7 +3364,7 @@
         return clanStars > opponentStars ? "clan-leading" : "opponent-leading";
     };
 
-    // Render one live regular-war countdown badge.
+    // Render one live war countdown badge.
     const renderWarCountdownNode = (node) => {
         if (!node) return;
         const kind = toStr(node.dataset && node.dataset.warCountdownKind).trim();
@@ -3405,7 +3401,7 @@
         warCountdownTimerId = 0;
     };
 
-    // Refresh all visible regular-war countdown nodes.
+    // Refresh all war countdown nodes.
     const refreshWarCountdownNodes = () => {
         const nodes = document.querySelectorAll("[data-war-countdown-kind]");
         for (let i = 0; i < nodes.length; i++) {
@@ -3414,7 +3410,7 @@
         return nodes.length;
     };
 
-    // Keep visible regular-war countdowns current without waiting for a data refresh.
+    // Keep war countdowns current without waiting for a data refresh.
     const ensureWarCountdownTimer = () => {
         const nodeCount = refreshWarCountdownNodes();
         if (nodeCount < 1) {
@@ -7920,6 +7916,8 @@
             if (compactClock) compactHead.appendChild(compactClock);
         }
         head.appendChild(compactHead);
+        const headDetails = el("div", "roster-head__details");
+        const headDetailsContent = el("div", "roster-head__details-content");
         if (currentWarPresentation) {
             const matchup = el(
                 "div",
@@ -7933,7 +7931,7 @@
             matchup.setAttribute("role", "group");
             matchup.setAttribute("aria-label", matchupLabel);
 
-            const buildMatchupSide = (side, name, stars) => {
+            const buildMatchupSide = (side, name, stars, attackProgress) => {
                 const team = el("div", "roster-war-team roster-war-team--" + side);
                 const teamName = el("span", "roster-war-team__name", name);
                 teamName.title = name;
@@ -7948,18 +7946,24 @@
                 }
                 team.appendChild(teamName);
                 team.appendChild(score);
+                if (attackProgress) {
+                    team.appendChild(el("span", "roster-war-team__attacks", attackProgress + " attacks"));
+                }
                 return team;
             };
 
             const versus = el("div", "roster-war-versus");
             versus.appendChild(el("strong", "roster-war-versus__label", "VS"));
             versus.appendChild(el("span", "roster-war-versus__phase", currentWarPresentation.phaseLabel));
-            matchup.appendChild(buildMatchupSide("clan", currentWarPresentation.clanName, currentWarPresentation.clanStars));
+            const { clanName, clanStars, clanAttackProgress, opponentName, opponentStars, opponentAttackProgress } = currentWarPresentation;
+            matchup.appendChild(buildMatchupSide("clan", clanName, clanStars, clanAttackProgress));
             matchup.appendChild(versus);
-            matchup.appendChild(buildMatchupSide("opponent", currentWarPresentation.opponentName, currentWarPresentation.opponentStars));
-            head.appendChild(matchup);
+            matchup.appendChild(buildMatchupSide("opponent", opponentName, opponentStars, opponentAttackProgress));
+            headDetailsContent.appendChild(matchup);
         }
-        head.appendChild(meta);
+        headDetailsContent.appendChild(meta);
+        headDetails.appendChild(headDetailsContent);
+        head.appendChild(headDetails);
         card.appendChild(head);
         if (trackingMode === "regularWar" && regularWarLiveUnavailable) {
             const warning = el("div", "roster-data-warning");

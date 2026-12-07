@@ -2857,6 +2857,31 @@ function sanitizeRegularWarMembershipEntry_(entryRaw) {
 	return out;
 }
 
+function sanitizeWarAttackStanding_(raw) {
+	if (!raw || !Number.isSafeInteger(raw.attacksAllowed) || raw.attacksAllowed <= 0) return null;
+	const attacksAllowed = raw.attacksAllowed;
+	const validCount = (count) => Number.isInteger(count) && count >= 0 && count <= attacksAllowed;
+	const standing = { attacksAllowed };
+	if (validCount(raw.clanAttacks)) standing.clanAttacks = raw.clanAttacks;
+	if (validCount(raw.opponentAttacks)) standing.opponentAttacks = raw.opponentAttacks;
+	return standing.clanAttacks != null || standing.opponentAttacks != null ? standing : null;
+}
+
+function buildWarAttackStanding_(teamSize, attacksPerMember, clanSide, opponentSide) {
+	if (!Number.isInteger(teamSize) || teamSize <= 0 || !Number.isInteger(attacksPerMember) || attacksPerMember <= 0) return null;
+	const countAttacks = (side) => {
+		if (!side) return null;
+		if (Number.isInteger(side.attacks) && side.attacks >= 0) return side.attacks;
+		if (!Array.isArray(side.members) || side.members.length !== teamSize) return null;
+		return side.members.reduce((sum, member) => sum + (Array.isArray(member && member.attacks) ? member.attacks.length : 0), 0);
+	};
+	return sanitizeWarAttackStanding_({
+		attacksAllowed: teamSize * attacksPerMember,
+		clanAttacks: countAttacks(clanSide),
+		opponentAttacks: countAttacks(opponentSide),
+	});
+}
+
 // Sanitize regular war current war.
 function sanitizeRegularWarCurrentWar_(rawCurrentWar) {
 	const currentWar = rawCurrentWar && typeof rawCurrentWar === "object" ? rawCurrentWar : {};
@@ -2867,6 +2892,7 @@ function sanitizeRegularWarCurrentWar_(rawCurrentWar) {
 	const startTime = typeof currentWar.startTime === "string" ? currentWar.startTime : "";
 	const endTime = typeof currentWar.endTime === "string" ? currentWar.endTime : "";
 	const warKey = getStableRegularWarKey_(currentWar, clanTag);
+	const attackStanding = sanitizeWarAttackStanding_(currentWar.attackStanding);
 	return {
 		warKey: warKey,
 		available: toBooleanFlag_(currentWar.available),
@@ -2880,6 +2906,7 @@ function sanitizeRegularWarCurrentWar_(rawCurrentWar) {
 		opponentTag: opponentTag,
 		opponentName: typeof currentWar.opponentName === "string" ? currentWar.opponentName : "",
 		opponentStars: toNonNegativeInt_(currentWar.opponentStars),
+		...(attackStanding ? { attackStanding } : {}),
 		preparationStartTime: preparationStartTime,
 		startTime: startTime,
 		endTime: endTime,
@@ -2897,6 +2924,7 @@ function sanitizeCwlCurrentWar_(rawCurrentWar) {
 	const opponentTag = normalizeTag_(currentWar.opponentTag);
 	const warTag = normalizeTag_(currentWar.warTag);
 	if (!clanTag || !opponentTag || !warTag) return null;
+	const attackStanding = sanitizeWarAttackStanding_(currentWar.attackStanding);
 	return {
 		warTag: warTag,
 		state: state,
@@ -2908,6 +2936,7 @@ function sanitizeCwlCurrentWar_(rawCurrentWar) {
 		opponentName: typeof currentWar.opponentName === "string" ? currentWar.opponentName : "",
 		opponentStars: toNonNegativeInt_(currentWar.opponentStars),
 		starStandingAvailable: toBooleanFlag_(currentWar.starStandingAvailable),
+		...(attackStanding ? { attackStanding } : {}),
 		startTime: typeof currentWar.startTime === "string" ? currentWar.startTime : "",
 		endTime: typeof currentWar.endTime === "string" ? currentWar.endTime : "",
 	};
@@ -2932,6 +2961,7 @@ function buildCwlCurrentWarFromWar_(warRaw, warTagRaw, clanTagRaw, roundIndexRaw
 		opponentName: String(sides.opponentSide && sides.opponentSide.name != null ? sides.opponentSide.name : ""),
 		opponentStars: toNonNegativeInt_(sides.opponentSide && sides.opponentSide.stars),
 		starStandingAvailable: true,
+		attackStanding: buildWarAttackStanding_(war.teamSize, 1, sides.side, sides.opponentSide),
 		startTime: typeof war.startTime === "string" ? war.startTime : "",
 		endTime: typeof war.endTime === "string" ? war.endTime : "",
 	});
