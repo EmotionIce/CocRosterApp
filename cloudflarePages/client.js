@@ -66,6 +66,7 @@
     let globalLastUpdatedTimerId = 0;
     let globalLastUpdatedTimerValue = "";
     let warCountdownTimerId = 0;
+    let rosterHalftoneResizeObserver = null;
     let landingHeaderResizeObserver = null;
     let landingScrollEffectsBound = false;
     let landingScrollRafId = 0;
@@ -3362,6 +3363,62 @@
         return clanStars > opponentStars ? "clan-leading" : "opponent-leading";
     };
 
+    const paintRosterWarHalftone = (canvas) => {
+        const width = canvas.clientWidth;
+        const height = canvas.clientHeight;
+        if (!width || !height) return;
+        const context = canvas.getContext("2d");
+        if (!context) return;
+
+        const scale = Math.min(window.devicePixelRatio || 1, 3);
+        canvas.width = Math.round(width * scale);
+        canvas.height = Math.round(height * scale);
+        context.setTransform(canvas.width / width, 0, 0, canvas.height / height, 0, 0);
+        context.fillStyle = window.getComputedStyle(canvas).color;
+
+        // Seed the scatter so resizing or refreshing does not add random flicker.
+        let seed = canvas.parentElement.classList.contains("roster-war-team--opponent") ? 47 : 23;
+        const jitter = () => {
+            seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+            return seed / 4294967296 - 0.5;
+        };
+        const solidStart = width * 0.54;
+        context.beginPath();
+        for (let x = 1.5; x < solidStart + 2;) {
+            const progress = Math.min(1, x / solidStart);
+            // The dots get closer and larger as they approach the solid section.
+            const spacing = 6.8 - 4.5 * progress;
+            const radius = 0.42 + 1.58 * progress ** 1.35;
+            const offset = spacing * (1 - 0.68 * progress);
+            for (let y = jitter() * spacing; y < height + spacing; y += spacing) {
+                const centerX = x + jitter() * offset;
+                const centerY = y + jitter() * offset;
+                const dotRadius = radius * (1 + jitter() * 0.34);
+                context.moveTo(centerX + dotRadius, centerY);
+                context.arc(centerX, centerY, dotRadius, 0, 2 * Math.PI);
+            }
+            x += spacing * (1 + 0.3 * jitter());
+        }
+        context.rect(solidStart, 0, width - solidStart, height);
+        context.fill();
+    };
+
+    const observeRosterWarHalftones = (target) => {
+        rosterHalftoneResizeObserver?.disconnect();
+        const canvases = target.querySelectorAll("canvas.roster-war-team__halftone");
+        if (!canvases.length) return;
+        if (typeof window.ResizeObserver !== "function") {
+            canvases.forEach(paintRosterWarHalftone);
+            return;
+        }
+        if (!rosterHalftoneResizeObserver) {
+            rosterHalftoneResizeObserver = new window.ResizeObserver((entries) => {
+                entries.forEach(({ target: canvas }) => paintRosterWarHalftone(canvas));
+            });
+        }
+        canvases.forEach((canvas) => rosterHalftoneResizeObserver.observe(canvas));
+    };
+
     // Render one live war countdown badge.
     const renderWarCountdownNode = (node) => {
         if (!node) return;
@@ -4788,10 +4845,10 @@
             const eventTarget = event.target && event.target.nodeType === 1
                 ? event.target
                 : (event.target && event.target.parentElement ? event.target.parentElement : null);
-            const trigger = eventTarget && eventTarget.closest ? eventTarget.closest("[data-player-profile-trigger='1']") : null;
+            const area = eventTarget?.closest?.("[data-player-profile-trigger='1'], [data-player-profile-area]");
+            const card = area?.closest(".player");
+            const trigger = card?.querySelector("[data-player-profile-trigger='1']");
             if (!trigger) return;
-            const card = trigger.closest(".player");
-            if (!card) return;
             const context = findPlayerContext(card.dataset && card.dataset.tag, card.dataset && card.dataset.rosterId);
             if (!context) return;
             openProfileModal(context, trigger);
@@ -7446,9 +7503,10 @@
         const role = roleRaw === "main" || roleRaw === "missing" || roleRaw === "clan" ? roleRaw : "sub";
         const isSub = role === "sub";
         const player = normalizePlayer(rawPlayer);
+        const isAdminMode = !!window.ROSTER_ADMIN_MODE;
         const projectedReadOnly = player.projectedParticipant === true;
         const readOnly = projectedReadOnly || player.rosterReadOnly;
-        const compactProjection = projectedReadOnly && !window.ROSTER_ADMIN_MODE;
+        const compactProjection = projectedReadOnly && !isAdminMode;
         const playerTag = normalizeClanTag(player.tag);
         const suggestion = context.suggestionModel?.byTag[playerTag];
         const roster = context.roster && typeof context.roster === "object" ? context.roster : null;
@@ -7456,9 +7514,7 @@
         const regularWarStats = getPlayerRegularWarStats(context.regularWarStats, playerTag, context.warPerformance);
         const longTermStats = getPlayerLongTermWarStats(context.warPerformance, playerTag);
         const publicFormScore = buildPlayerPublicFormScore(trackingMode, cwlStats, longTermStats, context.warPerformance, playerTag);
-        const clanAbsentInPrep =
-            typeof window !== "undefined" &&
-            window.ROSTER_ADMIN_MODE &&
+        const clanAbsentInPrep = isAdminMode &&
             trackingMode === "cwl" &&
             isCwlPreparationPlayerClanAbsent_(roster, playerTag);
 
@@ -7472,21 +7528,24 @@
         if (projectedReadOnly) wrap.classList.add("is-projected-participant");
         if (player.projectionStale) wrap.classList.add("is-projection-stale");
 
-        const top = el("div", "player-top");
-        top.setAttribute("data-player-profile-trigger", "1");
-        top.setAttribute("role", "button");
-        top.setAttribute("tabindex", "0");
-        top.setAttribute("aria-haspopup", "dialog");
-        top.setAttribute("aria-controls", PROFILE_MODAL_ID);
-        top.setAttribute("aria-expanded", "false");
+        const profileTrigger = isAdminMode ? el("div", "player-top") : el("button", "player-profile-button");
+        profileTrigger.setAttribute("data-player-profile-trigger", "1");
+        if (isAdminMode) {
+            profileTrigger.setAttribute("role", "button");
+            profileTrigger.setAttribute("tabindex", "0");
+        } else {
+            profileTrigger.type = "button";
+        }
+        profileTrigger.setAttribute("aria-haspopup", "dialog");
+        profileTrigger.setAttribute("aria-controls", PROFILE_MODAL_ID);
+        profileTrigger.setAttribute("aria-expanded", "false");
         const projectionLabel = compactProjection ? (player.projectionStale ? ", projected lineup with stale data" : ", projected lineup") : "";
-        top.setAttribute("aria-label", "Open profile for " + player.name + projectionLabel);
-        const left = el("div", "player-left");
-        const right = el("div", "player-right");
+        profileTrigger.setAttribute("aria-label", "Open profile for " + player.name + projectionLabel);
 
-        const identity = el("div", "player-ident");
-        const nameRow = el("div", "player-name-row");
-        nameRow.appendChild(el("div", "player-name", player.name));
+        const nameRow = el("span", "player-name-row");
+        const name = el("span", "player-name", player.name);
+        name.title = player.name;
+        nameRow.appendChild(name);
         const infoBadge = el("span", "player-info-badge", "i");
         infoBadge.setAttribute("aria-hidden", "true");
         nameRow.appendChild(infoBadge);
@@ -7495,9 +7554,7 @@
             marker.title = player.projectionStale ? "Projected lineup, source data is stale" : "Projected lineup";
             nameRow.appendChild(marker);
         }
-        identity.appendChild(nameRow);
-        left.appendChild(identity);
-
+        const statsRow = el("div", isAdminMode ? "player-right" : "player-stats-row");
         const townHallLevel = toNonNegativeInt(player.th);
         const townHallIconUrl = getTownHallIconUrl(townHallLevel);
         const townHallBadge = el("div", "player-th");
@@ -7514,7 +7571,7 @@
         } else {
             townHallBadge.appendChild(el("span", "player-th-fallback", townHallLevel > 0 ? ("TH" + toStr(townHallLevel)) : "TH?"));
         }
-        right.appendChild(townHallBadge);
+        statsRow.appendChild(townHallBadge);
 
         const leagueBadgeMeta = getRosterCardLeagueBadgeMeta(rawPlayer, context.data);
         const leagueIconSrc = leagueBadgeMeta && leagueBadgeMeta.src
@@ -7537,7 +7594,7 @@
                 tierOverlay.setAttribute("aria-hidden", "true");
                 leagueBadge.appendChild(tierOverlay);
             }
-            right.appendChild(leagueBadge);
+            statsRow.appendChild(leagueBadge);
         }
 
         const cwlBadge = trackingMode === "regularWar" ? el("div", "player-cwl player-cwl--attacks")
@@ -7557,12 +7614,8 @@
                 cwlBadge.appendChild(el("span", "player-cwl-indicator", "!"));
             }
         }
-        if (cwlBadge) right.appendChild(cwlBadge);
+        if (cwlBadge) statsRow.appendChild(cwlBadge);
 
-        top.appendChild(left);
-        top.appendChild(right);
-
-        const metaRow = el("div", "player-meta-row");
         const discordLine = el("div", "player-discord-line");
         const discordHandle = getDisplayDiscordUsernameForPlayer(player, context.data);
         const discordIconUrl = discordHandle ? getDiscordIconUrl() : getNoDiscordIconUrl();
@@ -7578,20 +7631,42 @@
             discordLine.appendChild(discordIcon);
         }
         if (discordHandle) {
-            discordLine.appendChild(el("span", "player-discord-text", discordHandle));
-            if (!window.ROSTER_ADMIN_MODE) discordLine.appendChild(buildDiscordCopyControl(discordHandle));
+            const discordName = el("span", "player-discord-text", discordHandle);
+            discordName.title = discordHandle;
+            discordLine.appendChild(discordName);
+            if (!isAdminMode) discordLine.appendChild(buildDiscordCopyControl(discordHandle));
         } else {
             discordLine.setAttribute("aria-label", "No Discord set");
         }
 
-        const formBadge = el("span", "player-form-badge tone-" + publicFormScore.tone);
-        formBadge.setAttribute("role", "img");
-        formBadge.setAttribute("aria-label", publicFormScore.ariaLabel);
-        formBadge.appendChild(el("span", "player-form-icon", "Form"));
-        formBadge.appendChild(el("span", "player-form-value", publicFormScore.valueText));
+        const form = el("span", (isAdminMode ? "player-form-badge" : "player-form-readout") + " tone-" + publicFormScore.tone);
+        form.setAttribute("role", "img");
+        form.setAttribute("aria-label", publicFormScore.ariaLabel);
+        form.appendChild(el("span", isAdminMode ? "player-form-icon" : "player-form-label", "Form"));
+        form.appendChild(el("span", "player-form-value", publicFormScore.valueText));
 
-        metaRow.appendChild(discordLine);
-        metaRow.appendChild(formBadge);
+        if (isAdminMode) {
+            const left = el("div", "player-left");
+            const identity = el("div", "player-ident");
+            identity.appendChild(nameRow);
+            left.appendChild(identity);
+            profileTrigger.appendChild(left);
+            profileTrigger.appendChild(statsRow);
+            const metaRow = el("div", "player-meta-row");
+            metaRow.appendChild(discordLine);
+            metaRow.appendChild(form);
+            wrap.appendChild(profileTrigger);
+            wrap.appendChild(metaRow);
+        } else {
+            const header = el("div", "player-card-header");
+            profileTrigger.appendChild(nameRow);
+            header.appendChild(profileTrigger);
+            header.appendChild(discordLine);
+            header.appendChild(form);
+            statsRow.setAttribute("data-player-profile-area", "");
+            wrap.appendChild(header);
+            wrap.appendChild(statsRow);
+        }
 
         const attentionItems = [];
         if (projectedReadOnly && !compactProjection) {
@@ -7623,15 +7698,13 @@
                     text: "missed " + cwlStats.missedAttacks + " " + pluralize(cwlStats.missedAttacks, "attack", "attacks"),
                 });
             }
-            if (typeof window !== "undefined" && window.ROSTER_ADMIN_MODE && role !== "clan") {
+            if (isAdminMode && role !== "clan") {
                 if (player.excludeAsSwapTarget) attentionItems.push({ tone: "warning", text: "swap target disabled" });
                 if (player.excludeAsSwapSource) attentionItems.push({ tone: "warning", text: "swap source disabled" });
                 if (clanAbsentInPrep) attentionItems.push({ tone: "warning", text: "not in clan" });
             }
         }
 
-        wrap.appendChild(top);
-        wrap.appendChild(metaRow);
         if (attentionItems.length) {
             const attentionRow = el("div", "player-attention-row");
             for (let i = 0; i < attentionItems.length; i++) {
@@ -7984,7 +8057,7 @@
             const buildMatchupSide = (side, name, stars, attackProgress) => {
                 const team = el("div", "roster-war-team roster-war-team--" + side);
                 if (!isAdminMode) {
-                    const halftone = el("span", "roster-war-team__halftone");
+                    const halftone = el("canvas", "roster-war-team__halftone");
                     halftone.setAttribute("aria-hidden", "true");
                     team.appendChild(halftone);
                 }
@@ -9760,6 +9833,7 @@
     const renderRostersLoadingState = () => {
         const target = $("#rosters");
         if (!target) return;
+        rosterHalftoneResizeObserver?.disconnect();
         renderRosterNavigator([], []);
         target.textContent = "";
         for (let i = 0; i < 3; i++) {
@@ -9985,6 +10059,7 @@
                 matchedRosters: filtered.rosters.length,
             });
         }
+        observeRosterWarHalftones(target);
         ensureWarCountdownTimer();
     };
 

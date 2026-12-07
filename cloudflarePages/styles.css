@@ -1094,7 +1094,7 @@ h1{
   }
 }
 
-/* Public roster player rows: dense warm-charcoal four-zone cards. */
+/* Public roster player cards: one identity row above the war details. */
 body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-card--anchored{
   padding:0 0 12px !important;
   border:0 !important;
@@ -1107,12 +1107,10 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-li
 }
 
 body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card{
-  --player-th-column:46px;
-  --player-league-column:50px;
-  --player-stat-column:78px;
-  --player-row-height:66px;
+  --player-th-column:44px;
+  --player-league-column:48px;
+  --player-meta-size:11px;
   min-width:0;
-  min-height:var(--player-row-height);
   display:grid;
   grid-template-columns:minmax(0, 1fr);
   padding:0;
@@ -1124,7 +1122,6 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-pl
     linear-gradient(180deg, rgba(19,18,17,.99), rgba(10,10,11,.995)) !important;
   box-shadow:
     inset 0 1px 0 rgba(255,240,202,.035),
-    inset 0 0 18px rgba(193,157,97,.025),
     0 5px 14px rgba(0,0,0,.22) !important;
   transition:border-color .16s ease, background-color .16s ease, box-shadow .16s ease;
 }
@@ -1134,210 +1131,208 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-pl
   background:
     linear-gradient(105deg, rgba(215,181,117,.07), transparent 35%),
     linear-gradient(180deg, rgba(22,20,18,.995), rgba(11,11,12,.995)) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255,240,202,.05),
-    inset 0 0 20px rgba(193,157,97,.035),
-    0 7px 17px rgba(0,0,0,.27) !important;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card > .player-top{
-  position:relative;
-  z-index:1;
-  grid-area:1 / 1;
-  width:100%;
+.player-card-header{
   min-width:0;
-  min-height:var(--player-row-height);
-  display:grid;
-  grid-template-columns:
-    var(--player-th-column)
-    var(--player-league-column)
-    minmax(0, 1fr)
-    var(--player-stat-column);
-  align-items:stretch;
-  gap:0;
-  margin:0;
+  min-height:29px;
+  display:flex;
+  align-items:center;
+  gap:7px;
+  padding:2px 9px 2px 10px;
+  border-bottom:1px solid rgba(187,171,141,.12);
+  background:linear-gradient(90deg, rgba(230,210,174,.035), transparent 85%);
+}
+
+.player-profile-button{
+  min-width:0;
+  min-height:24px;
+  flex:1 1 auto;
   padding:0;
-  overflow:hidden;
   border:0;
-  border-radius:8px;
-  background:transparent !important;
+  border-radius:4px;
+  background:transparent;
+  font:inherit;
+  text-align:left;
+  cursor:pointer;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card > .player-top[data-player-profile-trigger="1"]:hover{
-  background:rgba(214,184,128,.025) !important;
+.player-profile-button:focus-visible{
+  outline:1px solid var(--turtle-teal, #6ed6c6);
+  outline-offset:1px;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card > .player-top[data-player-profile-trigger="1"]:focus-visible{
-  outline:none !important;
-  border-color:transparent !important;
-  background:rgba(214,184,128,.035) !important;
-  box-shadow:inset 0 0 0 2px rgba(211,188,139,.48) !important;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-left{
-  position:relative;
-  z-index:1;
-  grid-column:3;
+.player-card-header .player-name-row{
   min-width:0;
-  align-self:start;
-  display:block;
-  padding:10px 9px 24px 10px;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-ident,
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-name-row{
-  min-width:0;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-name-row{
+  display:flex;
+  align-items:center;
   flex-wrap:nowrap;
-  gap:5px;
+  gap:4px;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-name{
+.player-card-header .player-name{
   min-width:0;
+  overflow:hidden;
   color:#eee5cc;
-  font-size:12.5px;
+  font-size:13px;
   font-weight:800;
   letter-spacing:-.01em;
   line-height:1.15;
   white-space:nowrap;
-  overflow:hidden;
   text-overflow:ellipsis;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-info-badge{
-  min-width:15px;
-  width:15px;
-  height:15px;
+.player-card-header .player-info-badge{
+  flex:none;
+  width:14px;
+  min-width:14px;
+  height:14px;
   padding:0;
-  border-color:rgba(184,170,143,.18) !important;
+  border-color:rgba(184,170,143,.24) !important;
   border-radius:4px !important;
-  background:rgba(15,14,14,.72) !important;
-  color:#8d897f !important;
+  background:transparent !important;
+  color:#aca79d !important;
   font-size:8px;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-right{
-  display:contents;
+.player-card-header .player-discord-line{
+  min-width:0;
+  max-width:46%;
+  flex:0 1 auto;
+  gap:4px;
+  color:#98bdf4;
+  font-size:var(--player-meta-size);
+  line-height:1.2;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-th,
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-league{
+.player-card-header .player-discord-icon{
+  width:11px;
+  height:11px;
+  flex:0 0 11px;
+  object-fit:contain;
+}
+
+.player-form-readout{
+  flex:none;
+  display:inline-flex;
+  align-items:baseline;
+  gap:4px;
+  color:var(--form-tone, #b0aca1);
+  font-size:var(--player-meta-size);
+  font-weight:700;
+  line-height:1.2;
+  white-space:nowrap;
+}
+
+.player-form-readout.tone-low{ --form-tone:#e28e84; }
+.player-form-readout.tone-fair{ --form-tone:#e5a687; }
+.player-form-readout.tone-good{ --form-tone:#9bcc9f; }
+.player-form-readout.tone-strong{ --form-tone:#b2de9d; }
+
+.player-stats-row{
+  min-width:0;
+  min-height:36px;
+  display:grid;
+  grid-template-columns:var(--player-th-column) var(--player-league-column) minmax(0, 1fr);
+  align-items:center;
+  cursor:pointer;
+}
+
+.roster-player-card .player-stats-row :is(.player-th, .player-league){
   position:relative;
-  z-index:1;
   grid-row:1;
   align-self:stretch;
-  justify-self:stretch;
+  display:grid;
+  place-items:center;
   width:auto;
   height:auto;
   min-width:0;
-  min-height:var(--player-row-height);
+  min-height:0;
   margin:0;
-  padding:0;
+  padding:2px;
   border:0;
   border-right:1px solid rgba(187,171,141,.15);
   border-radius:0;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-th{
+.player-stats-row .player-th{
   grid-column:1;
   background:linear-gradient(180deg, rgba(22,21,19,.88), rgba(13,13,13,.78));
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-league{
+.player-stats-row .player-league{
   grid-column:2;
   background:
     linear-gradient(145deg, rgba(225,194,137,.045), transparent 52%),
     linear-gradient(180deg, rgba(37,34,29,.82), rgba(22,21,19,.90));
-  box-shadow:inset 0 1px 0 rgba(255,238,199,.025);
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-th-icon{
+.player-stats-row .player-th-icon{
+  width:26px;
+  height:26px;
+  max-width:90%;
+  object-fit:contain;
+}
+
+.player-stats-row .player-league-icon{
   width:28px;
   height:28px;
-  max-width:72%;
-  max-height:72%;
+  max-width:90%;
   object-fit:contain;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-league-icon{
-  width:30px;
-  height:30px;
-  max-width:74%;
-  max-height:74%;
-  object-fit:contain;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-th-fallback{
+.player-stats-row .player-th-fallback{
   color:#aaa18f;
   font-size:9px;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-league__tier-overlay{
+.player-stats-row .player-league__tier-overlay{
   font-size:9px;
   text-shadow:0 1px 2px #080808, 0 0 3px #080808;
   -webkit-text-stroke:.5px rgba(8,8,8,.88);
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-cwl{
+.roster-player-card .player-stats-row .player-cwl{
   position:relative;
-  z-index:2;
-  grid-column:4;
+  grid-column:3;
   grid-row:1;
-  align-self:start;
-  justify-self:stretch;
   min-width:0;
-  height:24px;
+  margin:0 8px;
+}
+
+.roster-player-card .player-stats-row .player-cwl--attacks{
   display:grid;
-  grid-template-columns:9px minmax(0, 1fr) auto;
+  grid-template-columns:9px auto auto;
+  justify-self:start;
   align-items:center;
-  gap:2px;
-  margin:7px 6px 0 0;
-  padding:0 5px;
-  border:1px solid rgba(188,171,138,.25) !important;
-  border-radius:5px !important;
-  background:linear-gradient(180deg, rgba(27,25,22,.92), rgba(15,15,15,.94)) !important;
-  color:#e8dfc9 !important;
-  box-shadow:inset 0 1px 0 rgba(255,239,201,.025);
-  font-size:9px;
+  min-height:22px;
+  gap:4px;
+  padding:0 6px;
+  border:1px solid rgba(188,171,138,.25);
+  border-radius:5px;
+  background:rgba(27,25,22,.8);
   line-height:1;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-stat-glyph,
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-cwl-label{
+.roster-player-card .player-stats-row .player-cwl--attacks.alert{
+  border-color:rgba(234,132,117,.50);
+  background:rgba(95,37,32,.32);
+}
+
+.player-stats-row :is(.player-stat-glyph, .player-cwl-label){
   display:block;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-stat-glyph{
-  color:#bca778;
+  color:#b6aa94;
   font-size:9px;
-  font-weight:800;
-  text-align:center;
+  font-weight:700;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-cwl-label{
-  min-width:0;
-  overflow:hidden;
-  color:#8f8a7e;
-  font-size:7.5px;
-  font-weight:740;
-  letter-spacing:.04em;
-  text-overflow:ellipsis;
-  text-transform:uppercase;
-  white-space:nowrap;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-cwl-value{
+.player-stats-row .player-cwl-value{
   color:#f0e7d2;
-  font-size:10px;
-  font-weight:850;
-  font-variant-numeric:tabular-nums;
-  letter-spacing:.01em;
+  font-size:11px;
   white-space:nowrap;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-cwl-indicator{
+.player-stats-row .player-cwl-indicator{
   position:absolute;
   top:-4px;
   right:-4px;
@@ -1349,75 +1344,18 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-pl
   font-size:8px;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card--cwl{
-  --player-row-height:78px;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card--cwl > .player-top{
-  grid-template-rows:28px 21px 29px;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card--cwl .player-left{
-  grid-column:3 / 5;
-  grid-row:1;
-  padding-bottom:0;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card--cwl .player-th,
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card--cwl .player-league{
-  grid-row:1 / 4;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-cwl--days{
-  grid-column:3 / 5;
-  grid-row:2;
+.roster-player-card .player-stats-row .player-cwl--days{
+  display:grid;
   grid-template-columns:repeat(7, minmax(0, 1fr));
   width:auto;
+  max-width:none;
   height:18px;
   gap:3px;
-  margin:0 8px 0 10px;
   padding:0;
-  border:0 !important;
-  border-radius:0 !important;
-  background:transparent !important;
+  border:0;
+  border-radius:0;
+  background:transparent;
   box-shadow:none;
-  max-width:none;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card > .player-meta-row{
-  position:relative;
-  z-index:3;
-  grid-area:1 / 1;
-  align-self:end;
-  min-width:0;
-  display:grid;
-  grid-template-columns:minmax(0, 1fr) var(--player-stat-column);
-  align-items:end;
-  gap:0;
-  margin:0;
-  padding:0 6px 7px calc(var(--player-th-column) + var(--player-league-column) + 10px);
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-discord-line{
-  min-width:0;
-  padding-right:8px;
-  gap:5px;
-  color:#85837f;
-  font-size:11px;
-  line-height:1.1;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-discord-icon{
-  width:11px;
-  height:11px;
-  flex:0 0 11px;
-  object-fit:contain;
-  opacity:.68;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-discord-text{
-  min-width:0;
-  color:#a7a39b;
 }
 
 .player-discord-copy{
@@ -1493,104 +1431,6 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-pl
   white-space:nowrap;
 }
 
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-badge{
-  --form-tone:145,143,136;
-  --form-tone-border:.22;
-  --form-tone-glow:.045;
-  position:relative;
-  justify-self:stretch;
-  min-width:0;
-  height:24px;
-  display:grid;
-  grid-template-columns:9px minmax(0, 1fr) auto;
-  align-items:center;
-  gap:2px;
-  margin-left:6px;
-  padding:0 5px;
-  border:1px solid rgba(var(--form-tone), var(--form-tone-border)) !important;
-  border-radius:5px !important;
-  background:
-    radial-gradient(115% 175% at 100% 50%, rgba(var(--form-tone), var(--form-tone-glow)), transparent 62%),
-    linear-gradient(180deg, rgba(27,26,24,.93), rgba(15,15,15,.95)) !important;
-  color:#e8dfc9 !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255,239,201,.025),
-    inset -10px 0 18px rgba(var(--form-tone), .035),
-    0 0 8px rgba(var(--form-tone), .02);
-  line-height:1;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-badge.tone-neutral{
-  --form-tone:145,143,136;
-  --form-tone-border:.20;
-  --form-tone-glow:.04;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-badge.tone-low{
-  --form-tone:190,75,67;
-  --form-tone-border:.34;
-  --form-tone-glow:.13;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-badge.tone-fair{
-  --form-tone:190,91,72;
-  --form-tone-border:.30;
-  --form-tone-glow:.105;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-badge.tone-good{
-  --form-tone:98,151,103;
-  --form-tone-border:.26;
-  --form-tone-glow:.085;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-badge.tone-strong{
-  --form-tone:103,163,105;
-  --form-tone-border:.32;
-  --form-tone-glow:.105;
-  background:
-    radial-gradient(105% 180% at 100% 50%, rgba(215,184,105,.17), transparent 61%),
-    radial-gradient(120% 180% at 0% 50%, rgba(103,163,105,.11), transparent 66%),
-    linear-gradient(180deg, rgba(28,27,23,.94), rgba(15,15,14,.96)) !important;
-  box-shadow:
-    inset 0 1px 0 rgba(255,239,201,.035),
-    inset -11px 0 19px rgba(215,184,105,.052),
-    0 0 9px rgba(215,184,105,.035);
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-badge.tone-strong::before{
-  color:#d7bd73;
-  text-shadow:0 0 8px rgba(215,184,105,.28);
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-badge::before{
-  content:"◆";
-  color:rgba(var(--form-tone), .88);
-  font-size:7px;
-  text-align:center;
-  text-shadow:0 0 7px rgba(var(--form-tone), .20);
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-icon{
-  min-width:0;
-  overflow:hidden;
-  color:#8f8a7e;
-  font-size:7.5px;
-  font-weight:740;
-  letter-spacing:.04em;
-  text-overflow:ellipsis;
-  text-transform:uppercase;
-  white-space:nowrap;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-value{
-  color:#f0e7d2;
-  font-size:10px;
-  font-weight:850;
-  font-variant-numeric:tabular-nums;
-  white-space:nowrap;
-}
-
 body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card > .player-attention-row,
 body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card > .player-suggest-note{
   grid-column:1;
@@ -1611,41 +1451,22 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-pl
 
 @media (max-width: 420px){
   body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card{
-    --player-th-column:42px;
-    --player-league-column:46px;
-    --player-stat-column:78px;
-    --player-row-height:64px;
+    --player-th-column:40px;
+    --player-league-column:44px;
   }
 
-  body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-left{
-    padding-right:6px;
-    padding-left:8px;
+  .player-card-header{
+    gap:5px;
+    padding-inline:8px;
   }
 
-  body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card--cwl{
-    --player-row-height:78px;
+  .player-card-header .player-name{
+    font-size:12.5px;
   }
 
-  body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-cwl--days{
-    margin-left:8px;
-  }
-
-  body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card > .player-meta-row{
-    padding-left:calc(var(--player-th-column) + var(--player-league-column) + 8px);
-  }
-
-  body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-name{
-    font-size:12px;
-  }
-
-  body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-th-icon{
-    width:26px;
-    height:26px;
-  }
-
-  body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-league-icon{
-    width:28px;
-    height:28px;
+  .player-stats-row .player-th-icon{
+    width:24px;
+    height:24px;
   }
 }
 
@@ -10974,14 +10795,7 @@ body:not(.admin-shell-page) .roster-war-team--clan::before{
 body:not(.admin-shell-page) .roster-war-team--clan::after{
   inset:4px -6px 4px 1px;
   clip-path:polygon(0 0, calc(100% - 16px) 0, 100% 50%, calc(100% - 16px) 100%, 0 100%);
-  background:linear-gradient(
-    90deg,
-    rgba(4,7,9,.04),
-    rgba(var(--score-clan),.025) 46%,
-    rgba(5,8,10,.97)
-  );
-  -webkit-mask-image:linear-gradient(90deg, transparent, #000 27%, #000);
-  mask-image:linear-gradient(90deg, transparent, #000 27%, #000);
+  background:#090e10;
 }
 
 body:not(.admin-shell-page) .roster-war-team--opponent::before{
@@ -11001,44 +10815,31 @@ body:not(.admin-shell-page) .roster-war-team--opponent::before{
 body:not(.admin-shell-page) .roster-war-team--opponent::after{
   inset:4px 1px 4px -6px;
   clip-path:polygon(16px 0, 100% 0, 100% 100%, 16px 100%, 0 50%);
-  background:linear-gradient(
-    90deg,
-    rgba(5,8,10,.97),
-    rgba(var(--score-opponent),.025) 54%,
-    rgba(4,7,9,.04)
-  );
-  -webkit-mask-image:linear-gradient(90deg, #000, #000 73%, transparent);
-  mask-image:linear-gradient(90deg, #000, #000 73%, transparent);
+  background:#090e10;
 }
 
 body:not(.admin-shell-page) .roster-war-team > *{
   position:relative;
-  z-index:1;
+  z-index:2;
 }
 
 body:not(.admin-shell-page) .roster-war-team > .roster-war-team__halftone{
-  --halftone-direction:to right;
-  --halftone-fade:linear-gradient(var(--halftone-direction), #000, rgba(0,0,0,.75) 16%, transparent 54%);
-  --halftone-grain:radial-gradient(circle, currentColor .38px, transparent .81px);
-  --halftone-speck:radial-gradient(circle, currentColor .53px, transparent .98px);
+  --inner-fade:linear-gradient(90deg, #000 54%, rgba(0,0,0,.86) 65%, rgba(0,0,0,.28) 86%, transparent 100%);
   position:absolute;
-  z-index:0;
-  inset:3px 0;
+  z-index:1;
+  top:4px;
+  left:0;
+  width:100%;
+  height:calc(100% - 8px);
   pointer-events:none;
-  background:
-    var(--halftone-grain) 2px 3px/11px 17px,
-    var(--halftone-speck) 7px 2px/17px 13px,
-    var(--halftone-grain) 3px 11px/13px 19px,
-    var(--halftone-grain) 11px 7px/19px 11px,
-    var(--halftone-speck) 4px 13px/23px 17px,
-    var(--halftone-grain) 14px 4px/17px 19px;
-  opacity:.56;
-  -webkit-mask-image:var(--halftone-fade);
-  mask-image:var(--halftone-fade);
+  opacity:.31;
+  clip-path:polygon(0 0, calc(100% - 11px) 0, 100% 50%, calc(100% - 11px) 100%, 0 100%);
+  -webkit-mask-image:var(--inner-fade);
+  mask-image:var(--inner-fade);
 }
 
 body:not(.admin-shell-page) .roster-war-team--opponent > .roster-war-team__halftone{
-  --halftone-direction:to left;
+  transform:scaleX(-1);
 }
 
 body:not(.admin-shell-page) .roster-war-team--clan .roster-war-team__score-value{
@@ -11452,8 +11253,7 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] :is(
   .roster-head-metric__label,
   .roster-war-clock__label,
   .roster-card h3,
-  .roster-player-card .player-cwl-label,
-  .roster-player-card .player-form-icon
+  .roster-player-card .player-cwl-label
 ){
   letter-spacing:.01em;
   text-transform:none;
@@ -11466,10 +11266,6 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-he
 
 body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head-metric__value{
   font-size:13px;
-}
-
-body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-value{
-  font-size:12px;
 }
 
 @media (min-width: 960px){
