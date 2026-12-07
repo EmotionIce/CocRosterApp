@@ -115,8 +115,9 @@ test("ships distinct semantic desktop and mobile navigation controls", () => {
   assert.match(indexCode, /<aside id="rosterNavigator"[^>]*aria-label="Roster navigation"/);
   assert.match(indexCode, /<nav aria-label="Jump between rosters">/);
   assert.match(indexCode, /id="rosterNavigatorToggle"[\s\S]*aria-expanded="false"/);
-  assert.match(indexCode, /<label[^>]*for="rosterMobileSelect">/);
+  assert.match(indexCode, /<label[^>]*for="rosterMobileSelect"[^>]*>/);
   assert.match(indexCode, /<select id="rosterMobileSelect"[^>]*aria-label="Jump to roster"/);
+  assert.match(indexCode, /class="roster-toolbar"[\s\S]*id="rosterSearchInput"[\s\S]*id="rosterMobileSelect"[\s\S]*class="roster-toolbar__freshness/);
   assert.doesNotMatch(indexCode, /id="rosterNavigator"[^>]*role="tablist"/);
   assert.match(stylesCode, /@media \(min-width: 960px\)[\s\S]*\.roster-board-layout\.has-roster-navigator/);
   assert.match(stylesCode, /grid-template-columns:58px minmax\(0, 1fr\)/);
@@ -131,8 +132,9 @@ test("ships distinct semantic desktop and mobile navigation controls", () => {
   assert.match(stylesCode, /backdrop-filter:blur\(15px\) saturate\(125%\)/);
   assert.match(stylesCode, /\.roster-card--anchored\{[\s\S]*scroll-margin-top/);
   assert.match(stylesCode, /--roster-mobile-navigator-height/);
-  assert.match(stylesCode, /\.roster-mobile-navigator\.is-integrated\{[\s\S]*width:100%/);
-  assert.match(clientCode, /syncRosterStickyHeaderStates\(stickyTop, activeIndex\)/);
+  assert.match(stylesCode, /\.has-roster-navigator \.roster-mobile-navigator\{\s*position:sticky;/);
+  assert.match(stylesCode, /\.roster-mobile-navigator\.is-integrated\{\s*border-radius:8px 8px 0 0/);
+  assert.match(clientCode, /syncRosterStickyHeaderStates\(stickyTop, activeIndex, !!mobileRect\)/);
   assert.match(clientCode, /if \(i === 0\) stickyFlowActive = isStuck/);
   assert.doesNotMatch(clientCode, /mobileEnabled && activeHeaderIsStuck/);
 });

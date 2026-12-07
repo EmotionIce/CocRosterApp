@@ -1,4 +1,12 @@
 /* Shared Cloudflare Pages styles for the public shell, landing experience, and admin overlays. */
+@font-face{
+  font-family:"Saira Semi Condensed";
+  src:url("./assets/fonts/saira-semi-condensed-bold.woff2") format("woff2");
+  font-style:normal;
+  font-weight:700;
+  font-display:swap;
+}
+
 :root{
   /* Core surface, glass, and motion variables shared across the site. */
   --bg:#0b0f17;
@@ -1088,7 +1096,7 @@ h1{
 
 /* Public roster player rows: dense warm-charcoal four-zone cards. */
 body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-card--anchored{
-  padding-inline:clamp(7px, 1.1vw, 14px) !important;
+  padding:0 0 12px !important;
   border:0 !important;
   background:transparent !important;
   box-shadow:none !important;
@@ -9329,6 +9337,10 @@ body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .glo
   color:#aeb3ad;
 }
 
+.public-shell[data-active-view="rosters"] .global-last-updated{
+  display:none;
+}
+
 .global-last-updated__label{
   color:var(--turtle-gold);
   font-size:10px;
@@ -9508,7 +9520,7 @@ body.admin-shell-page .admin-shell-container{
   body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-header,
   body.admin-shell-page .admin-command-bar{
     border-radius:0;
-    margin-inline:-14px;
+    margin-inline:calc(-1 * var(--public-page-gutter, 14px));
   }
 }
 
@@ -10772,7 +10784,6 @@ body:not(.admin-shell-page) .roster-war-clock--compact .roster-war-clock__value{
 
 @media (max-width: 350px){
   body:not(.admin-shell-page) .roster-head__eyebrow,
-  body:not(.admin-shell-page) .roster-head-metric__label,
   body:not(.admin-shell-page) .roster-head__compact-mode{
     display:none;
   }
@@ -10927,6 +10938,23 @@ body:not(.admin-shell-page) .roster-war-team > *{
   z-index:1;
 }
 
+body:not(.admin-shell-page) .roster-war-team > .roster-war-team__halftone{
+  --halftone-direction:to right;
+  --halftone-fade:linear-gradient(var(--halftone-direction), #000, rgba(0,0,0,.75) 16%, transparent 54%);
+  position:absolute;
+  z-index:0;
+  inset:3px 0;
+  pointer-events:none;
+  background:radial-gradient(circle, currentColor .72px, transparent 1.22px) 0 0/5px 5px;
+  opacity:.47;
+  -webkit-mask-image:var(--halftone-fade);
+  mask-image:var(--halftone-fade);
+}
+
+body:not(.admin-shell-page) .roster-war-team--opponent > .roster-war-team__halftone{
+  --halftone-direction:to left;
+}
+
 body:not(.admin-shell-page) .roster-war-team--clan .roster-war-team__score-value{
   color:rgb(var(--score-clan));
   text-shadow:0 0 14px rgba(var(--score-clan),.17);
@@ -10984,6 +11012,31 @@ body:not(.admin-shell-page) .roster-war-versus::after{
 body:not(.admin-shell-page) .roster-war-matchup--score-tied .roster-war-team__star{
   color:#c6c9c7;
   text-shadow:0 0 10px rgba(190,197,194,.14);
+}
+
+body:not(.admin-shell-page) .roster-war-matchup--timed{
+  grid-template-columns:minmax(0, 1fr) clamp(82px, 22vw, 110px) minmax(0, 1fr);
+}
+
+body:not(.admin-shell-page) .roster-war-clock--matchup{
+  min-width:0;
+  text-align:center;
+}
+
+body:not(.admin-shell-page) .roster-war-clock--matchup .roster-war-clock__copy{
+  gap:3px;
+}
+
+body:not(.admin-shell-page) .roster-war-clock--matchup .roster-war-clock__label{
+  color:#b6c3c1;
+  font-size:10px;
+  line-height:1.1;
+}
+
+body:not(.admin-shell-page) .roster-war-clock--matchup .roster-war-clock__value{
+  color:#f2f7f5;
+  font-size:clamp(14px, 4vw, 18px);
+  line-height:1;
 }
 
 @media (max-width: 680px){
@@ -11094,7 +11147,17 @@ body:not(.admin-shell-page) .roster-war-matchup--score-tied .roster-war-team__st
 /* Anchored roster navigation: a secondary route, never another primary tab row. */
 body:not(.admin-shell-page) .public-shell[data-active-view="rosters"]{
   --roster-sticky-header-height:72px;
+  --roster-number-face:"Saira Semi Condensed", system-ui, sans-serif;
+  --roster-action-edge:#59b7ad;
   max-width:1280px;
+}
+
+@media (max-width: 959px){
+  body:not(.admin-shell-page) .public-shell[data-active-view="rosters"]{
+    --public-page-gutter:12px;
+    gap:10px;
+    padding-inline:var(--public-page-gutter);
+  }
 }
 
 .roster-board-layout,
@@ -11115,89 +11178,95 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"]{
   display:none;
 }
 
+.roster-toolbar{
+  display:contents;
+  --roster-toolbar-surface:#11181d;
+  --roster-toolbar-border:rgba(157,210,203,.22);
+}
+
+.roster-toolbar__search,
 .roster-mobile-navigator{
-  position:sticky;
-  top:calc(var(--roster-sticky-header-height, 72px) + 18px);
-  z-index:35;
-  width:min(226px, calc(100% - 8px));
-  min-height:44px;
-  display:grid;
-  grid-template-columns:auto minmax(0, 1fr);
+  min-width:0;
+  padding:6px 8px;
+  border:1px solid var(--roster-toolbar-border);
+  background:var(--roster-toolbar-surface);
+}
+
+.roster-toolbar__search{
+  margin-bottom:10px;
+  border-radius:8px;
+}
+
+.roster-toolbar__search:has(+ .roster-mobile-navigator > :not(.hidden)){
+  margin-bottom:0;
+  border-radius:8px 8px 0 0;
+  border-bottom:0;
+}
+
+.roster-toolbar__field{
+  display:flex;
+  gap:6px;
+}
+
+.roster-toolbar__field .search-input{
+  min-width:0;
+  min-height:39px;
+  margin:0;
+  padding:7px 10px;
+  font-size:16px;
+}
+
+.roster-toolbar__field .search-input::placeholder{
+  color:#a4aea9 !important;
+}
+
+.roster-toolbar__field .search-input::-webkit-search-cancel-button{
+  display:none;
+}
+
+.roster-toolbar__field .search-clear{
+  flex:none;
+  color:#cce6e2;
+}
+
+.roster-toolbar__results{
+  color:#aebfbd;
+  font-size:11px;
+}
+
+.roster-toolbar__results:not(:empty){
+  margin-top:4px;
+}
+
+.roster-mobile-navigator:not(:has(> :not(.hidden))){
+  display:none;
+}
+
+.roster-mobile-navigator{
+  display:flex;
   align-items:center;
-  gap:3px;
-  margin:0 0 12px auto;
-  padding:4px;
-  overflow:hidden;
-  isolation:isolate;
-  border:1px solid rgba(246,232,185,.16);
-  border-radius:999px;
-  background:
-    linear-gradient(115deg, rgba(214,247,109,.055), transparent 31%),
-    linear-gradient(135deg, rgba(8,11,16,.76), rgba(13,18,23,.61));
-  box-shadow:
-    0 12px 28px rgba(0,0,0,.25),
-    inset 0 1px 0 rgba(255,255,255,.035);
-  backdrop-filter:blur(15px) saturate(128%);
-  -webkit-backdrop-filter:blur(15px) saturate(128%);
-  transition:
-    width .28s cubic-bezier(.22,1,.36,1),
-    transform .22s ease,
-    border-color .22s ease,
-    background-color .22s ease,
-    box-shadow .22s ease;
+  gap:8px;
+  margin-bottom:10px;
+  border-radius:0 0 8px 8px;
 }
 
-.roster-mobile-navigator::before{
-  content:"";
-  position:absolute;
-  z-index:-1;
-  inset:-1px 45% -1px -15%;
-  opacity:.58;
-  background:radial-gradient(circle, rgba(110,214,198,.16), transparent 68%);
-  pointer-events:none;
-  transition:opacity .22s ease, transform .32s cubic-bezier(.22,1,.36,1);
-}
-
-.roster-mobile-navigator::after{
-  content:"";
-  position:absolute;
-  top:0;
-  right:22px;
-  left:22px;
-  height:1px;
-  background:linear-gradient(90deg, transparent, rgba(246,232,185,.32), transparent);
-  pointer-events:none;
-}
-
-.roster-mobile-navigator:focus-within{
-  width:min(242px, calc(100% - 4px));
-  transform:translateY(-1px);
-  border-color:rgba(110,214,198,.42);
-  box-shadow:
-    0 16px 34px rgba(0,0,0,.30),
-    0 0 0 3px rgba(110,214,198,.07),
-    inset 0 1px 0 rgba(255,255,255,.05);
-}
-
-.roster-mobile-navigator:focus-within::before{
-  opacity:.9;
-  transform:translateX(14px) scale(1.12);
+.roster-toolbar__picker{
+  min-width:0;
+  flex:1 1 auto;
+  display:flex;
+  align-items:center;
+  gap:6px;
+  padding-right:2px;
+  padding-bottom:2px;
 }
 
 .roster-mobile-navigator__label{
-  display:flex;
-  align-items:center;
-  gap:4px;
-  min-width:52px;
+  display:grid;
+  flex:none;
+  place-items:center;
+  width:18px;
   margin:0;
-  padding:0 5px 0 7px;
-  color:rgba(246,232,185,.72);
-  font-size:8px;
-  font-weight:820;
-  letter-spacing:.12em;
-  line-height:1.2;
-  text-transform:uppercase;
-  white-space:nowrap;
+  cursor:pointer;
 }
 
 .roster-mobile-navigator__route{
@@ -11209,7 +11278,6 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"]{
     radial-gradient(circle at 3px 3px, var(--turtle-lime) 0 1.6px, transparent 1.9px),
     radial-gradient(circle at 12px 11px, var(--turtle-teal) 0 1.6px, transparent 1.9px),
     linear-gradient(135deg, transparent 45%, rgba(110,214,198,.52) 46% 53%, transparent 54%);
-  filter:drop-shadow(0 0 5px rgba(110,214,198,.18));
 }
 
 .roster-mobile-navigator__select{
@@ -11218,38 +11286,104 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"]{
   min-height:34px;
   appearance:none;
   -webkit-appearance:none;
-  padding:0 30px 0 10px;
+  padding:0 24px 0 8px;
   overflow:hidden;
-  border:0;
-  border-left:1px solid rgba(246,232,185,.12);
-  border-radius:0 999px 999px 0;
-  background-color:rgba(5,8,11,.34);
+  border:1px solid rgba(110,214,198,.38);
+  border-radius:5px;
+  background-color:#0c1217;
   background-image:
-    linear-gradient(45deg, transparent 50%, var(--turtle-gold) 50%),
-    linear-gradient(135deg, var(--turtle-gold) 50%, transparent 50%);
+    linear-gradient(45deg, transparent 50%, var(--turtle-teal) 50%),
+    linear-gradient(135deg, var(--turtle-teal) 50%, transparent 50%);
   background-position:
-    calc(100% - 14px) 14px,
-    calc(100% - 9px) 14px;
+    calc(100% - 12px) center,
+    calc(100% - 7px) center;
   background-repeat:no-repeat;
   background-size:5px 5px, 5px 5px;
-  color:#eee5c9;
+  box-shadow:2px 2px 0 var(--roster-action-edge);
+  color-scheme:dark;
+  color:#eef4f2;
   font:inherit;
-  font-size:11px;
-  font-weight:740;
+  font-size:13px;
+  font-weight:700;
   text-overflow:ellipsis;
   white-space:nowrap;
   cursor:pointer;
-  transition:background-color .2s ease, color .2s ease;
 }
 
 .roster-mobile-navigator__select:hover{
-  background-color:rgba(110,214,198,.055);
-  color:#fff7d8;
+  background-color:#15272b;
 }
 
 .roster-mobile-navigator__select:focus-visible{
-  outline:none;
-  background-color:rgba(110,214,198,.07);
+  outline:2px solid #a0f1e5;
+  outline-offset:2px;
+}
+
+.roster-toolbar__freshness{
+  margin-left:auto;
+  color:#aab8b6;
+  font-size:11px;
+  line-height:1.25;
+  text-align:right;
+}
+
+.roster-toolbar__freshness strong{
+  color:#e4eeeb;
+  font-weight:700;
+  white-space:nowrap;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head__clan-link{
+  border-color:rgba(110,214,198,.40) !important;
+  border-radius:5px !important;
+  clip-path:none;
+  background:#0e171b !important;
+  color:#eef4f2 !important;
+  box-shadow:2px 2px 0 var(--roster-action-edge) !important;
+  letter-spacing:.01em;
+  text-transform:none;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head__clan-link:hover{
+  background:#17292d !important;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] :is(
+  .roster-war-team__score-value,
+  .roster-war-clock__value,
+  .roster-head__compact-standing,
+  .roster-head-metric__value,
+  .roster-player-card .player-cwl-value,
+  .roster-player-card .player-form-value
+){
+  font-family:var(--roster-number-face);
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+  letter-spacing:.01em;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] :is(
+  .roster-head-metric__label,
+  .roster-war-clock__label,
+  .roster-card h3,
+  .roster-player-card .player-cwl-label,
+  .roster-player-card .player-form-icon
+){
+  letter-spacing:.01em;
+  text-transform:none;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head-metric__label{
+  font-size:10px;
+  white-space:nowrap;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head-metric__value{
+  font-size:13px;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-form-value{
+  font-size:12px;
 }
 
 @media (min-width: 960px){
@@ -11272,10 +11406,6 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"]{
     .roster-board-layout.has-roster-navigator:has(> .roster-navigator.is-expanded){
       grid-template-columns:218px minmax(0, 1fr);
     }
-  }
-
-  .roster-mobile-navigator{
-    display:none !important;
   }
 
   .roster-navigator{
@@ -11667,23 +11797,7 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"]{
   }
 }
 
-@media (max-width: 560px){
-  .roster-mobile-navigator{
-    width:min(210px, calc(100% - 8px));
-  }
-
-  .roster-mobile-navigator:focus-within{
-    width:min(226px, calc(100% - 4px));
-  }
-}
-
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))){
-  .roster-mobile-navigator{
-    background:rgba(9,13,18,.94);
-    backdrop-filter:none;
-    -webkit-backdrop-filter:none;
-  }
-
   @media (min-width: 960px){
     .roster-navigator{
       background:rgba(9,13,18,.94);
@@ -11694,9 +11808,6 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"]{
 }
 
 @media (prefers-reduced-motion: reduce){
-  .roster-mobile-navigator,
-  .roster-mobile-navigator::before,
-  .roster-mobile-navigator__select,
   .roster-navigator,
   .roster-navigator::before,
   .roster-navigator__toggle,
@@ -11712,41 +11823,22 @@ body:not(.admin-shell-page) .public-shell[data-active-view="rosters"]{
   }
 }
 
-/* Join the mobile roster chooser and compact active header into one visual dock. */
+/* The picker can dock beneath the public header while the search field scrolls away. */
 @media (max-width: 959px){
-  .roster-mobile-navigator{
-    min-height:40px;
-    padding:3px;
-    margin-bottom:10px;
-    transition:
-      width .3s cubic-bezier(.22,1,.36,1),
-      margin-bottom .3s cubic-bezier(.22,1,.36,1),
-      border-radius .3s cubic-bezier(.22,1,.36,1),
-      border-color .22s ease,
-      background-color .22s ease,
-      box-shadow .22s ease;
-  }
-
-  .roster-mobile-navigator__select{
-    min-height:32px;
+  .roster-board-layout.has-roster-navigator .roster-mobile-navigator{
+    position:sticky;
+    top:calc(var(--roster-sticky-header-height, 72px) + 18px);
+    z-index:35;
   }
 
   .roster-mobile-navigator.is-integrated{
-    width:100%;
-    margin-bottom:0;
-    border-bottom-color:rgba(246,232,185,.07);
-    border-radius:7px 7px 0 0;
-    background:
-      linear-gradient(115deg, rgba(110,214,198,.065), transparent 34%),
-      rgba(8,11,15,.94);
-    box-shadow:
-      0 8px 18px rgba(0,0,0,.22),
-      inset 0 1px 0 rgba(255,255,255,.035);
+    border-radius:8px 8px 0 0;
   }
+}
 
-  .roster-mobile-navigator.is-integrated .roster-mobile-navigator__select{
-    border-radius:0 6px 0 0;
-    background-color:rgba(5,8,11,.18);
+@media (max-width: 430px){
+  .roster-toolbar__freshness > span{
+    display:block;
   }
 }
 
@@ -13617,13 +13709,31 @@ body.admin-shell-page .roster-admin-actions{
   }
 }
 
-/* Cross-clan active-war projections remain visually distinct and read-only. */
-.roster-player-card.is-projected-participant {
+/* Public cards carry a short projection status, with source details in the profile. */
+.player-projection-marker{
+  flex:none;
+  padding:1px 4px;
+  border:1px solid rgba(110,214,198,.26);
+  border-radius:4px;
+  background:rgba(110,214,198,.07);
+  color:#a6dbd3;
+  font-size:9px;
+  font-weight:700;
+  line-height:1.2;
+  white-space:nowrap;
+}
+
+.is-projection-stale .player-projection-marker{
+  border-color:rgba(230,175,102,.43);
+  color:#edc382;
+}
+
+body.admin-shell-page .roster-player-card.is-projected-participant {
   outline: 1px dashed color-mix(in srgb, var(--accent, #79d7ff) 62%, transparent);
   outline-offset: -2px;
 }
 
-.roster-player-card.is-projection-stale {
+body.admin-shell-page .roster-player-card.is-projection-stale {
   opacity: 0.82;
 }
 

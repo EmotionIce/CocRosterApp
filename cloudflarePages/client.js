@@ -1789,9 +1789,7 @@
         const loading = $("#loading");
         if (loading) loading.remove();
         hideShellLoadingNotice();
-        const freshnessCard = $("#globalLastUpdated");
-        if (freshnessCard) freshnessCard.classList.add("hidden");
-        clearGlobalLastUpdatedTimer();
+        hideGlobalLastUpdated();
     };
 
     // Normalize player.
@@ -3463,42 +3461,33 @@
 
     // Render global last updated value.
     const renderGlobalLastUpdatedValue = (valueEl, valueRaw) => {
-        if (!valueEl) return;
         const value = toStr(valueRaw).trim();
-        if (!value) {
-            valueEl.textContent = "-";
-            valueEl.removeAttribute("title");
-            return;
-        }
         const relativeLabel = formatGlobalRelativeTimestamp(value);
         valueEl.textContent = relativeLabel || value;
         valueEl.title = formatProfileTimestamp(value) || value;
     };
 
+    const hideGlobalLastUpdated = () => {
+        document.querySelectorAll("[data-last-updated]").forEach((card) => card.classList.add("hidden"));
+        clearGlobalLastUpdatedTimer();
+    };
+
     // Render global last updated.
     const renderGlobalLastUpdated = (dataRaw) => {
-        const card = $("#globalLastUpdated");
-        const valueEl = $("#globalLastUpdatedValue");
-        if (!card || !valueEl) {
-            clearGlobalLastUpdatedTimer();
-            return;
-        }
         const value = toStr(dataRaw && dataRaw.lastUpdatedAt).trim();
-        if (!value) {
-            card.classList.add("hidden");
-            clearGlobalLastUpdatedTimer();
-            renderGlobalLastUpdatedValue(valueEl, "");
+        const labels = document.querySelectorAll("[data-last-updated-value]");
+        if (!value || !labels.length) {
+            hideGlobalLastUpdated();
             return;
         }
-        card.classList.remove("hidden");
-        renderGlobalLastUpdatedValue(valueEl, value);
+        document.querySelectorAll("[data-last-updated]").forEach((card) => card.classList.remove("hidden"));
+        const updateLabels = () => labels.forEach((label) => renderGlobalLastUpdatedValue(label, value));
+        updateLabels();
         if (typeof window === "undefined" || !window.setInterval) return;
         if (globalLastUpdatedTimerId && globalLastUpdatedTimerValue === value) return;
         clearGlobalLastUpdatedTimer();
         globalLastUpdatedTimerValue = value;
-        globalLastUpdatedTimerId = window.setInterval(() => {
-            renderGlobalLastUpdatedValue(valueEl, globalLastUpdatedTimerValue);
-        }, 60 * 1000);
+        globalLastUpdatedTimerId = window.setInterval(updateLabels, 60 * 1000);
     };
 
     // Normalize league family key.
@@ -3894,6 +3883,12 @@
         const actionButtons = [
             '<a class="profile-action-btn" href="' + escapeAttr(getPlayerProfileUrl(tag)) + '">Open player in-game</a>',
         ];
+        const projectedSource = localPlayer.projectedParticipant && !window.ROSTER_ADMIN_MODE;
+        const sourceAnchor = projectedSource ? slugifyRosterAnchorPart(localPlayer.canonicalRosterId) : "";
+        if (sourceAnchor) {
+            actionButtons.push('<a class="profile-action-btn secondary" data-profile-roster-source href="#' +
+                escapeAttr(ROSTER_ANCHOR_PREFIX + sourceAnchor) + '">Open source roster</a>');
+        }
         if (typeof window !== "undefined" && typeof window.ROSTER_OPEN_PLAYER_EDIT === "function" && tag
             && !localPlayer.projectedParticipant && !localPlayer.rosterReadOnly) {
             actionButtons.push('<button type="button" class="profile-action-btn secondary" data-profile-edit="1">Edit player</button>');
@@ -3939,6 +3934,12 @@
         const overviewDangerNotices = [];
         const overviewInfoNotices = [];
         const overviewNoteNotices = [];
+        if (projectedSource) {
+            const sourceRoster = toStr(localPlayer.canonicalRosterTitle || localPlayer.canonicalRosterId).trim();
+            const sourceDetail = sourceRoster ? " Source roster: " + sourceRoster + "." : "";
+            const status = localPlayer.projectionStale ? "Source lineup data is stale." : "Read-only lineup entry.";
+            overviewInfoNotices.push(renderNotice("Projected lineup", status + sourceDetail, localPlayer.projectionStale ? "warning" : "note"));
+        }
         for (let i = 0; i < localNotes.length; i++) {
             overviewNoteNotices.push(renderNotice("Roster note", localNotes[i], "note"));
         }
@@ -4666,6 +4667,10 @@
                 closeProfileModal();
                 return;
             }
+            if (eventTarget?.closest("[data-profile-roster-source]") && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+                closeProfileModal({ restoreFocus: false });
+                return;
+            }
             const edit = eventTarget && eventTarget.closest ? eventTarget.closest("[data-profile-edit='1']") : null;
             if (!edit) return;
             if (typeof window === "undefined" || typeof window.ROSTER_OPEN_PLAYER_EDIT !== "function" || !profileState.activeTag) return;
@@ -4895,21 +4900,16 @@
         if (clearBtn) clearBtn.classList.toggle("hidden", !hasQuery);
         if (!info) return;
 
-        const totalPlayers = (ctx && Number.isFinite(ctx.totalPlayers)) ? ctx.totalPlayers : 0;
-        const totalRosters = (ctx && Number.isFinite(ctx.totalRosters)) ? ctx.totalRosters : 0;
-        const matchedPlayers = (ctx && Number.isFinite(ctx.matchedPlayers)) ? ctx.matchedPlayers : 0;
-        const matchedRosters = (ctx && Number.isFinite(ctx.matchedRosters)) ? ctx.matchedRosters : 0;
-
         if (!hasQuery) {
-            info.textContent =
-                "Showing all " + totalPlayers + " " + pluralize(totalPlayers, "player", "players") +
-                " in " + totalRosters + " " + pluralize(totalRosters, "roster", "rosters") + ".";
+            info.textContent = "";
             return;
         }
 
+        const matchedPlayers = Number.isFinite(ctx.matchedPlayers) ? ctx.matchedPlayers : 0;
+        const matchedRosters = Number.isFinite(ctx.matchedRosters) ? ctx.matchedRosters : 0;
         info.textContent =
-            "Showing " + matchedPlayers + " matching " + pluralize(matchedPlayers, "player", "players") +
-            " in " + matchedRosters + " " + pluralize(matchedRosters, "roster", "rosters") + ".";
+            matchedPlayers + " matching " + pluralize(matchedPlayers, "player", "players") +
+            " in " + matchedRosters + " " + pluralize(matchedRosters, "roster", "rosters");
     };
 
     // Convert roster identity text into a stable URL-safe anchor fragment.
@@ -5001,6 +5001,7 @@
         position: $("#rosterNavigatorPosition"),
         toggle: $("#rosterNavigatorToggle"),
         mobile: $("#rosterMobileNavigator"),
+        picker: $("#rosterToolbarPicker"),
         select: $("#rosterMobileSelect"),
         shell: $(".public-shell"),
         header: $(".public-header"),
@@ -5020,7 +5021,7 @@
     const setRosterNavigatorVisibility = (isVisible) => {
         const refs = getRosterNavigatorRefs();
         if (refs.desktop) refs.desktop.classList.toggle("hidden", !isVisible);
-        if (refs.mobile) refs.mobile.classList.toggle("hidden", !isVisible);
+        if (refs.picker) refs.picker.classList.toggle("hidden", !isVisible);
         if (!isVisible) {
             if (refs.mobile) refs.mobile.classList.remove("is-integrated");
             setRosterNavigatorExpanded(false);
@@ -5029,18 +5030,20 @@
         if (layout) layout.classList.toggle("has-roster-navigator", !!isVisible);
     };
 
+    const getStickyRosterNavigatorRect = (node) => {
+        if (!node || typeof window.getComputedStyle !== "function") return null;
+        const style = window.getComputedStyle(node);
+        return style.position === "sticky" && style.display !== "none" ? node.getBoundingClientRect() : null;
+    };
+
     // Measure the primary sticky header so secondary navigation never overlaps it.
     const syncRosterNavigatorHeaderOffset = () => {
         const refs = getRosterNavigatorRefs();
         if (!refs.shell || !refs.header || typeof refs.header.getBoundingClientRect !== "function") return;
         const headerHeight = Math.max(0, Math.ceil(refs.header.getBoundingClientRect().height));
         refs.shell.style.setProperty("--roster-sticky-header-height", headerHeight + "px");
-        const mobileStyles = refs.mobile && typeof window.getComputedStyle === "function"
-            ? window.getComputedStyle(refs.mobile)
-            : null;
-        const mobileHeight = refs.mobile && mobileStyles && mobileStyles.display !== "none" && !refs.mobile.classList.contains("hidden")
-            ? Math.max(0, Math.ceil(refs.mobile.getBoundingClientRect().height))
-            : 0;
+        const mobileRect = getStickyRosterNavigatorRect(refs.mobile);
+        const mobileHeight = mobileRect ? Math.ceil(mobileRect.height) : 0;
         refs.shell.style.setProperty("--roster-mobile-navigator-height", mobileHeight + "px");
         refs.shell.style.setProperty("--roster-card-sticky-top", resolveRosterStickyHeaderTop(headerHeight, mobileHeight) + "px");
     };
@@ -5060,8 +5063,9 @@
             }
         }
         const activeEntry = rosterNavigatorEntries[index];
-        if (refs.select && activeEntry && refs.select.value !== activeEntry.model.anchorId) {
-            refs.select.value = activeEntry.model.anchorId;
+        if (refs.select && activeEntry && activeEntry.option) {
+            if (refs.select.value !== activeEntry.model.anchorId) refs.select.value = activeEntry.model.anchorId;
+            refs.select.title = activeEntry.model.title;
         }
         if (refs.position) {
             refs.position.textContent = String(index + 1).padStart(2, "0") + " / " + String(rosterNavigatorEntries.length).padStart(2, "0");
@@ -5070,22 +5074,13 @@
     };
 
     // Reuse scrollspy geometry to switch mobile roster headers between full and docked states.
-    const syncRosterStickyHeaderStates = (stickyTopRaw, activeIndexRaw) => {
+    const syncRosterStickyHeaderStates = (stickyTopRaw, activeIndexRaw, mobileNavigatorVisible) => {
         const stickyTop = Number(stickyTopRaw);
         const activeIndex = Number(activeIndexRaw);
         const refs = getRosterNavigatorRefs();
         const mobileEnabled = typeof window !== "undefined" && typeof window.matchMedia === "function"
             ? window.matchMedia("(max-width: 959px)").matches
             : (typeof window !== "undefined" && Number(window.innerWidth) < 960);
-        const mobileStyles = refs.mobile && typeof window !== "undefined" && typeof window.getComputedStyle === "function"
-            ? window.getComputedStyle(refs.mobile)
-            : null;
-        const mobileNavigatorVisible = !!(
-            refs.mobile &&
-            mobileStyles &&
-            mobileStyles.display !== "none" &&
-            !refs.mobile.classList.contains("hidden")
-        );
         let stickyFlowActive = false;
         for (let i = 0; i < rosterNavigatorEntries.length; i++) {
             const entry = rosterNavigatorEntries[i];
@@ -5113,12 +5108,8 @@
         const headerBottom = refs.header && typeof refs.header.getBoundingClientRect === "function"
             ? refs.header.getBoundingClientRect().bottom
             : 0;
-        const mobileStyles = refs.mobile && typeof window.getComputedStyle === "function"
-            ? window.getComputedStyle(refs.mobile)
-            : null;
-        const mobileBottom = refs.mobile && mobileStyles && mobileStyles.display !== "none" && !refs.mobile.classList.contains("hidden")
-            ? refs.mobile.getBoundingClientRect().bottom
-            : 0;
+        const mobileRect = getStickyRosterNavigatorRect(refs.mobile);
+        const mobileBottom = mobileRect ? mobileRect.bottom : 0;
         const markerY = resolveRosterNavigatorMarkerY(headerBottom, mobileBottom);
         const shellStyles = refs.shell && typeof window.getComputedStyle === "function"
             ? window.getComputedStyle(refs.shell)
@@ -5128,7 +5119,7 @@
             ? stickyTopFromCss
             : resolveRosterStickyHeaderTop(
                 refs.header && typeof refs.header.getBoundingClientRect === "function" ? refs.header.getBoundingClientRect().height : 0,
-                refs.mobile && mobileBottom ? refs.mobile.getBoundingClientRect().height : 0,
+                mobileRect ? mobileRect.height : 0,
             );
         const sectionTops = rosterNavigatorEntries.map((entry) => entry.card.getBoundingClientRect().top);
         const documentElement = typeof document !== "undefined" ? document.documentElement : null;
@@ -5143,7 +5134,7 @@
         const activeIndex = syncRosterNavigatorActiveState(
             resolveRosterNavigatorActiveIndex(sectionTops, markerY, atDocumentEnd, lockedIndex),
         );
-        syncRosterStickyHeaderStates(stickyTop, activeIndex);
+        syncRosterStickyHeaderStates(stickyTop, activeIndex, !!mobileRect);
     };
 
     // Queue one scrollspy update per animation frame.
@@ -5378,7 +5369,7 @@
 
             const option = document.createElement("option");
             option.value = model.anchorId;
-            option.textContent = String(i + 1) + ". " + model.title;
+            option.textContent = model.title;
             refs.select.appendChild(option);
             rosterNavigatorEntries.push({
                 model: model,
@@ -7410,6 +7401,7 @@
         const player = normalizePlayer(rawPlayer);
         const projectedReadOnly = player.projectedParticipant === true;
         const readOnly = projectedReadOnly || player.rosterReadOnly;
+        const compactProjection = projectedReadOnly && !window.ROSTER_ADMIN_MODE;
         const playerTag = normalizeClanTag(player.tag);
         const suggestion = context.suggestionModel?.byTag[playerTag];
         const roster = context.roster && typeof context.roster === "object" ? context.roster : null;
@@ -7440,7 +7432,8 @@
         top.setAttribute("aria-haspopup", "dialog");
         top.setAttribute("aria-controls", PROFILE_MODAL_ID);
         top.setAttribute("aria-expanded", "false");
-        top.setAttribute("aria-label", "Open profile for " + player.name);
+        const projectionLabel = compactProjection ? (player.projectionStale ? ", projected lineup with stale data" : ", projected lineup") : "";
+        top.setAttribute("aria-label", "Open profile for " + player.name + projectionLabel);
         const left = el("div", "player-left");
         const right = el("div", "player-right");
 
@@ -7450,6 +7443,11 @@
         const infoBadge = el("span", "player-info-badge", "i");
         infoBadge.setAttribute("aria-hidden", "true");
         nameRow.appendChild(infoBadge);
+        if (compactProjection) {
+            const marker = el("span", "player-projection-marker", "Projected");
+            marker.title = player.projectionStale ? "Projected lineup, source data is stale" : "Projected lineup";
+            nameRow.appendChild(marker);
+        }
         identity.appendChild(nameRow);
         left.appendChild(identity);
 
@@ -7548,7 +7546,7 @@
         metaRow.appendChild(formBadge);
 
         const attentionItems = [];
-        if (projectedReadOnly) {
+        if (projectedReadOnly && !compactProjection) {
             attentionItems.push({
                 tone: player.projectionStale ? "warning" : "note",
                 text: player.projectionStale ? "projected war participant (stale source)" : "projected war participant · read only",
@@ -7613,7 +7611,7 @@
                 wrap.appendChild(actionNode);
             }
         }
-        if (readOnly && player.canonicalRosterId) {
+        if (readOnly && !compactProjection && player.canonicalRosterId) {
             const canonicalLink = document.createElement("a");
             canonicalLink.className = "player-projection-canonical-link";
             canonicalLink.href = "#" + ROSTER_ANCHOR_PREFIX + (slugifyRosterAnchorPart(player.canonicalRosterId) || slugifyRosterAnchorPart(player.canonicalRosterTitle));
@@ -7826,11 +7824,14 @@
         };
         const buildWarClock = (modifier) => {
             if (!currentWarPresentation || !currentWarPresentation.countdownTargetAt) return null;
-            const clock = el("span", "roster-war-clock roster-head-status" + (modifier ? (" " + modifier) : ""));
+            const clock = el("span", "roster-war-clock " + modifier + (modifier === "roster-war-clock--full" ? " roster-head-status" : ""));
             clock.dataset.warCountdownKind = currentWarPresentation.countdownKind;
             clock.dataset.warCountdownTargetAt = currentWarPresentation.countdownTargetAt;
-            const icon = el("span", "roster-war-clock__icon", "\u231b");
-            icon.setAttribute("aria-hidden", "true");
+            if (modifier === "roster-war-clock--full") {
+                const icon = el("span", "roster-war-clock__icon", "\u231b");
+                icon.setAttribute("aria-hidden", "true");
+                clock.appendChild(icon);
+            }
             const copy = el("span", "roster-war-clock__copy");
             const label = el("span", "roster-war-clock__label");
             label.dataset.warCountdownLabel = "";
@@ -7838,7 +7839,6 @@
             value.dataset.warCountdownValue = "";
             copy.appendChild(label);
             copy.appendChild(value);
-            clock.appendChild(icon);
             clock.appendChild(copy);
             renderWarCountdownNode(clock);
             return clock;
@@ -7854,7 +7854,7 @@
             meta.appendChild(buildHeadMetric("Out of lineup", subPlayers.length, "secondary", "⬡"));
             meta.appendChild(buildHeadMetric("In clan only", clanOnly.length, "", "•"));
         }
-        if (currentWarPresentation) {
+        if (isAdminMode && currentWarPresentation) {
             if (currentWarPresentation.countdownTargetAt) {
                 meta.appendChild(buildWarClock("roster-war-clock--full"));
             } else {
@@ -7919,9 +7919,11 @@
         const headDetails = el("div", "roster-head__details");
         const headDetailsContent = el("div", "roster-head__details-content");
         if (currentWarPresentation) {
+            const matchupClock = isAdminMode ? null : buildWarClock("roster-war-clock--matchup");
             const matchup = el(
                 "div",
-                "roster-war-matchup roster-war-matchup--" + currentWarPresentation.state + " roster-war-matchup--score-" + currentWarScoreState,
+                "roster-war-matchup roster-war-matchup--" + currentWarPresentation.state + " roster-war-matchup--score-" + currentWarScoreState +
+                    (matchupClock ? " roster-war-matchup--timed" : ""),
             );
             const matchupLabel = currentWarPresentation.state === "preparation"
                 ? currentWarPresentation.phaseLabel + ": " + currentWarPresentation.clanName + " versus " + currentWarPresentation.opponentName
@@ -7933,6 +7935,11 @@
 
             const buildMatchupSide = (side, name, stars, attackProgress) => {
                 const team = el("div", "roster-war-team roster-war-team--" + side);
+                if (!isAdminMode) {
+                    const halftone = el("span", "roster-war-team__halftone");
+                    halftone.setAttribute("aria-hidden", "true");
+                    team.appendChild(halftone);
+                }
                 const teamName = el("span", "roster-war-team__name", name);
                 teamName.title = name;
                 const score = el("span", "roster-war-team__score");
@@ -7953,8 +7960,12 @@
             };
 
             const versus = el("div", "roster-war-versus");
-            versus.appendChild(el("strong", "roster-war-versus__label", "VS"));
-            versus.appendChild(el("span", "roster-war-versus__phase", currentWarPresentation.phaseLabel));
+            if (matchupClock) {
+                versus.appendChild(matchupClock);
+            } else {
+                versus.appendChild(el("strong", "roster-war-versus__label", "VS"));
+                versus.appendChild(el("span", "roster-war-versus__phase", currentWarPresentation.phaseLabel));
+            }
             const { clanName, clanStars, clanAttackProgress, opponentName, opponentStars, opponentAttackProgress } = currentWarPresentation;
             matchup.appendChild(buildMatchupSide("clan", clanName, clanStars, clanAttackProgress));
             matchup.appendChild(versus);
@@ -9740,10 +9751,6 @@
         const searchInput = $("#rosterSearchInput");
         updateSearchInfo({
             query: searchInput ? toStr(searchInput.value).trim().toLowerCase() : "",
-            totalPlayers: 0,
-            totalRosters: 0,
-            matchedPlayers: 0,
-            matchedRosters: 0,
         });
     };
 
@@ -9771,9 +9778,7 @@
     const renderDataPendingViewState = (viewRaw) => {
         const activeView = sanitizePublicViewValue(viewRaw);
         showShellLoadingNotice(activeView);
-        const freshnessCard = $("#globalLastUpdated");
-        if (freshnessCard) freshnessCard.classList.add("hidden");
-        clearGlobalLastUpdatedTimer();
+        hideGlobalLastUpdated();
 
         if (activeView === PUBLIC_VIEW_VALUES.leaderboard) {
             renderLeaderboardLoadingState();
@@ -9928,8 +9933,6 @@
         if (searchInput) {
             updateSearchInfo({
                 query: filtered.query,
-                totalPlayers: countPlayersInRosters(allRosters),
-                totalRosters: allRosters.length,
                 matchedPlayers: filtered.matchedPlayers,
                 matchedRosters: filtered.rosters.length,
             });
@@ -9984,9 +9987,7 @@
         syncPublicViewVisibility(activeView);
 
         if (activeView === PUBLIC_VIEW_VALUES.landing && landingView) {
-            const freshnessCard = $("#globalLastUpdated");
-            if (freshnessCard) freshnessCard.classList.add("hidden");
-            clearGlobalLastUpdatedTimer();
+            hideGlobalLastUpdated();
             renderLandingView(lastRenderedData);
         } else if (activeView === PUBLIC_VIEW_VALUES.leaderboard && leaderboardTarget) {
             renderGlobalLastUpdated(safeData);

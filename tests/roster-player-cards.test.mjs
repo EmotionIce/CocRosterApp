@@ -160,6 +160,44 @@ test("player profiles render a loading screen for both war modes", () => {
   assert.match(regularWar, />In war #1</);
 });
 
+test("public cards use one projection marker and keep the source in the player profile", () => {
+  const player = { name: "Dodgy", tag: "#P0L", projectedParticipant: true, canonicalRosterId: "side", canonicalRosterTitle: "Side Wars" };
+  const roster = { id: "turtle", title: "Turtle", main: [player] };
+  const { renderRosterCard, renderProfile } = loadRosterCardInternals();
+  const nodes = getNodes(renderRosterCard(roster));
+  assert.equal(nodes.find(node => node.className === "player-projection-marker")?.textContent, "Projected");
+  assert.ok(!nodes.some(node => node.className === "player-attention-row"));
+  assert.ok(!nodes.some(node => node.className === "player-projection-canonical-link"));
+  assert.match(renderProfile({ player, role: "main" }), /href="#roster-side">Open source roster/);
+  assert.match(renderProfile({ player, role: "main" }), /Read-only lineup entry\. Source roster: Side Wars\./);
+
+  const adminNodes = getNodes(loadRosterCardInternals({ ROSTER_ADMIN_MODE: true }).renderRosterCard(roster));
+  assert.ok(adminNodes.some(node => node.className === "player-attention-row"));
+  assert.ok(adminNodes.some(node => node.className === "player-projection-canonical-link"));
+});
+
+test("the public matchup centers active and preparation countdowns", () => {
+  const { renderRosterCard } = loadRosterCardInternals();
+  const endTime = "20261207T234500.000Z";
+  const regularStartTime = "2026-12-07T18:45:00Z";
+  const cases = [
+    [{ cwlStats: { currentWar: { state: "inWar", endTime } } }, "ends", endTime],
+    [{ trackingMode: "regularWar", regularWar: { currentWar: { state: "preparation", startTime: regularStartTime } } }, "starts", regularStartTime],
+  ];
+  for (const [war, kind, targetAt] of cases) {
+    const nodes = getNodes(renderRosterCard({ id: "turtle", title: "Turtle", ...war }));
+    const center = nodes.find(node => node.className === "roster-war-versus");
+    const clock = center.children.find(node => node.className.includes("roster-war-clock--matchup"));
+    assert.equal(clock?.dataset.warCountdownKind, kind);
+    assert.equal(clock?.dataset.warCountdownTargetAt, targetAt);
+    assert.ok(!nodes.some(node => node.className.includes("roster-war-clock--full")));
+    assert.equal(nodes.filter(node => node.className === "roster-war-team__halftone").length, 2);
+  }
+
+  const noClock = getNodes(renderRosterCard({ id: "turtle", title: "Turtle", cwlStats: { currentWar: { state: "inWar" } } }));
+  assert.equal(noClock.find(node => node.className === "roster-war-versus__label")?.textContent, "VS");
+});
+
 test("roster rows and player profiles use the bundled Town Hall 19 icon", () => {
   const { renderRosterCard, renderProfile } = loadRosterCardInternals({ ROSTER_STATIC_BASE_URL: "https://roster.test" });
   const player = { tag: "#P0L", name: "Alpha", th: 19 };

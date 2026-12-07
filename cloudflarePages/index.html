@@ -77,7 +77,7 @@
     ]
   }
   </script>
-  <link rel="stylesheet" href="./styles.css?v=20261207-war-header" />
+  <link rel="stylesheet" href="./styles.css?v=20261207-roster-view" />
   <link rel="stylesheet" href="./observatory.css?v=20260930c" />
   <link rel="stylesheet" href="./home-water.css?v=20261021a" />
 </head>
@@ -98,9 +98,9 @@
     </nav>
   </header>
 
-  <div id="globalLastUpdated" class="card global-last-updated glass-surface glass-surface--soft hidden" aria-live="polite">
+  <div class="card global-last-updated glass-surface glass-surface--soft hidden" data-last-updated aria-live="polite">
     <div class="global-last-updated__label">Last updated</div>
-    <div id="globalLastUpdatedValue" class="global-last-updated__value">-</div>
+    <div class="global-last-updated__value" data-last-updated-value></div>
   </div>
 
   <!-- Loading and freshness state shown while public data hydrates. -->
@@ -358,15 +358,6 @@
 
   <!-- Live roster cards and detailed section breakdowns. -->
   <section id="publicViewRosters" class="public-view public-view--rosters hidden">
-    <div id="rosterSearchCard" class="card search-card">
-      <div class="search-top">
-        <label for="rosterSearchInput" class="search-label">Search by name or tag</label>
-        <button id="clearRosterSearchBtn" class="search-clear hidden" type="button">Clear</button>
-      </div>
-      <input id="rosterSearchInput" class="search-input" type="search" placeholder="e.g. PlayerName or #TAG123"
-        autocomplete="off" />
-      <div id="rosterSearchInfo" class="search-info">Showing all players.</div>
-    </div>
     <div id="rosterBoardLayout" class="roster-board-layout">
       <aside id="rosterNavigator" class="roster-navigator hidden" aria-label="Roster navigation">
         <button id="rosterNavigatorToggle" class="roster-navigator__toggle" type="button"
@@ -389,12 +380,26 @@
         </div>
       </aside>
       <div class="roster-board-main">
-        <div id="rosterMobileNavigator" class="roster-mobile-navigator hidden">
-          <label class="roster-mobile-navigator__label" for="rosterMobileSelect">
-            <span class="roster-mobile-navigator__route" aria-hidden="true"></span>
-            <span>Roster</span>
-          </label>
-          <select id="rosterMobileSelect" class="roster-mobile-navigator__select" aria-label="Jump to roster"></select>
+        <div class="roster-toolbar">
+          <div class="roster-toolbar__search">
+            <div class="roster-toolbar__field">
+              <input id="rosterSearchInput" class="search-input" type="search" aria-label="Search by name or tag"
+                placeholder="Search by name or #tag" autocomplete="off" />
+              <button id="clearRosterSearchBtn" class="search-clear hidden" type="button">Clear</button>
+            </div>
+            <div id="rosterSearchInfo" class="roster-toolbar__results" role="status"></div>
+          </div>
+          <div id="rosterMobileNavigator" class="roster-mobile-navigator">
+            <div id="rosterToolbarPicker" class="roster-toolbar__picker hidden">
+              <label class="roster-mobile-navigator__label" for="rosterMobileSelect" title="Jump to roster">
+                <span class="roster-mobile-navigator__route" aria-hidden="true"></span>
+              </label>
+              <select id="rosterMobileSelect" class="roster-mobile-navigator__select" aria-label="Jump to roster"></select>
+            </div>
+            <div class="roster-toolbar__freshness hidden" data-last-updated aria-live="polite">
+              <span>Updated</span> <strong data-last-updated-value></strong>
+            </div>
+          </div>
         </div>
         <div id="rosters"></div>
       </div>
@@ -415,7 +420,7 @@
 
 
   <script src="./public-config.js?v=20260721a"></script>
-  <script defer src="./client.js?v=20261207-war-header"></script>
+  <script defer src="./client.js?v=20261207-roster-view"></script>
   <script defer src="./home-water.js?v=20261021a"></script>
 </body>
 </html>
