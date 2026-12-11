@@ -292,27 +292,47 @@
 
   const replay = root.querySelector('[data-war-replay]');
   if (replay) {
-    const loadReplay = async event => {
+    let loading;
+    let pendingControl;
+    let nearReplay;
+    const loadReplay = () => {
+      loading ??= import('./home-war-replay.js?v=20261211-replay-view').then(({ mountWarReplay }) => {
+        const activate = mountWarReplay(replay);
+        nearReplay?.disconnect();
+        replay.removeEventListener('click', handleReplayClick);
+        if (pendingControl) activate(pendingControl);
+        return true;
+      }).catch(() => {
+        loading = null;
+        return false;
+      });
+      return loading;
+    };
+    const handleReplayClick = async event => {
       const control = event.target.closest('[data-war-control]');
       if (!control || replay.getAttribute('aria-busy') === 'true') return;
+      pendingControl = control.dataset.warControl;
       replay.setAttribute('aria-busy', 'true');
-      try {
-        const { mountWarReplay } = await import('./home-war-replay.js?v=20261211-home-stories');
-        const activate = mountWarReplay(replay);
-        replay.removeEventListener('click', loadReplay);
-        activate(control.dataset.warControl);
-      } catch {
+      if (!await loadReplay()) {
         replay.dataset.beat = '2';
         replay.querySelector('[data-war-beat="0"]').hidden = true;
         replay.querySelector('[data-war-beat="2"]').hidden = false;
         replay.querySelector('[data-war-before]').hidden = true;
         replay.querySelector('[data-war-after]').hidden = false;
         replay.querySelector('[data-war-control="play"] b').textContent = 'Try replay again';
-      } finally {
-        replay.removeAttribute('aria-busy');
       }
+      pendingControl = null;
+      replay.removeAttribute('aria-busy');
     };
-    replay.addEventListener('click', loadReplay);
+    replay.addEventListener('click', handleReplayClick);
+    if (window.IntersectionObserver) {
+      nearReplay = new window.IntersectionObserver(entries => {
+        if (!entries.some(entry => entry.isIntersecting)) return;
+        nearReplay.disconnect();
+        loadReplay();
+      }, { rootMargin: '160px 0px' });
+      nearReplay.observe(replay);
+    } else loadReplay();
   }
 
   const finder = root.querySelector('[data-clan-finder]');
@@ -322,7 +342,7 @@
       if (loading) return;
       loading = true;
       try {
-        const { mountClanFinder } = await import('./home-clan-finder.js?v=20261211-home-stories');
+        const { mountClanFinder } = await import('./home-clan-finder.js?v=20261211-replay-view');
         mountClanFinder(finder);
         finder.removeEventListener('focusin', loadFinder);
         finder.removeEventListener('change', loadFinder);

@@ -1,9 +1,29 @@
 const timings = [0, 2050, 4470];
 const stills = [1760, 4100, 6200];
 const duration = stills[2];
+const autoplayDelay = 150;
+const edgeTolerance = .5;
 const clamp = value => Math.max(0, Math.min(1, value));
 const phase = (time, from, to) => clamp((time - from) / (to - from));
 const ease = value => value * value * (3 - 2 * value);
+
+export function getReplayVisibility(panel, viewport, header) {
+  const left = Math.max(panel.left, viewport.left);
+  const top = Math.max(panel.top, viewport.top);
+  const right = Math.min(panel.right, viewport.right);
+  const bottom = Math.min(panel.bottom, viewport.bottom);
+  const width = right - left;
+  const height = bottom - top;
+  const coveredWidth = header ? Math.min(right, header.right) - Math.max(left, header.left) : 0;
+  const coveredHeight = header ? Math.min(bottom, header.bottom) - Math.max(top, header.top) : 0;
+  const visible = width > 0 && height > 0 && (coveredWidth < width || coveredHeight < height);
+  return {
+    visible,
+    fullyVisible: visible && (coveredWidth <= edgeTolerance || coveredHeight <= edgeTolerance) &&
+      left - panel.left <= edgeTolerance && top - panel.top <= edgeTolerance &&
+      panel.right - right <= edgeTolerance && panel.bottom - bottom <= edgeTolerance,
+  };
+}
 
 // These routes connect positions on a schematic war board. They represent
 // target selection, rather than the movement of troops inside either base.
@@ -135,6 +155,8 @@ export function mountWarReplay(root) {
   const map = root.querySelector('[data-war-map]');
   const board = createWarBoard(map);
   const home = root.closest('[data-landing-experience]');
+  const header = home.closest('.public-shell')?.querySelector('.public-header');
+  const viewport = window.visualViewport;
   const play = root.querySelector('[data-war-control="play"]');
   const playLabel = play.querySelector('b');
   const steps = Array.from(root.querySelectorAll('.war-replay__steps button'));
@@ -148,6 +170,10 @@ export function mountWarReplay(root) {
   let anchor = 0;
   let activeBeat = -1;
   let playing = false;
+  let autoplay = true;
+  let autoplayTimer = 0;
+  let viewportFrame = 0;
+  let intersection;
 
   const canPlay = () => !document.hidden && !home.classList.contains('hidden');
   const updatePlay = () => {
@@ -182,8 +208,21 @@ export function mountWarReplay(root) {
     if (!canPlay()) { pause(); return; }
     elapsed = Math.max(0, Math.min(duration, now - anchor));
     render();
-    if (elapsed === duration) pause();
-    else frame = requestAnimationFrame(advance);
+    if (elapsed === duration) {
+      autoplay = false;
+      pause();
+    } else frame = requestAnimationFrame(advance);
+  };
+  const start = () => {
+    if (elapsed === duration) elapsed = 0;
+    anchor = performance.now() - elapsed;
+    playing = true;
+    updatePlay();
+    frame = requestAnimationFrame(advance);
+  };
+  const cancelAutoplay = () => {
+    clearTimeout(autoplayTimer);
+    autoplayTimer = 0;
   };
   const goTo = beat => {
     pause();
@@ -193,32 +232,85 @@ export function mountWarReplay(root) {
   };
   const activate = control => {
     if (!canPlay()) return;
+    autoplay = false;
+    cancelAutoplay();
     if (control !== 'play') { goTo(Number(control)); return; }
     if (reduced.matches) { goTo((activeBeat + 1) % timings.length); return; }
     if (playing) { pause(); return; }
-    if (elapsed === duration) elapsed = 0;
-    anchor = performance.now() - elapsed;
-    playing = true;
-    updatePlay();
-    frame = requestAnimationFrame(advance);
+    start();
   };
 
-  const resize = () => { board?.resize(); render(); };
+  const measureVisibility = () => {
+    if (!canPlay() || intersection?.isIntersecting === false) return { visible: false, fullyVisible: false };
+    const left = viewport?.offsetLeft ?? 0;
+    const top = viewport?.offsetTop ?? 0;
+    const bounds = { left, top, right: left + (viewport?.width ?? document.documentElement.clientWidth),
+      bottom: top + (viewport?.height ?? window.innerHeight) };
+    const visibility = getReplayVisibility(root.getBoundingClientRect(), bounds, header?.getBoundingClientRect());
+    // Intersection Observer also catches clipping by ancestors. The visible
+    // viewport and sticky header still need their own check, especially on phones.
+    if (window.IntersectionObserver && (!intersection || intersection.intersectionRatio < .998)) {
+      visibility.fullyVisible = false;
+    }
+    return visibility;
+  };
+  const checkVisibility = () => {
+    viewportFrame = 0;
+    const { visible, fullyVisible } = measureVisibility();
+    if (!visible) pause();
+    if (!autoplay || playing || reduced.matches || !fullyVisible) {
+      cancelAutoplay();
+      return;
+    }
+    if (autoplayTimer) return;
+    autoplayTimer = setTimeout(() => {
+      autoplayTimer = 0;
+      if (autoplay && !playing && !reduced.matches && measureVisibility().fullyVisible) start();
+    }, autoplayDelay);
+  };
+  const queueVisibility = () => {
+    if ((!autoplay || reduced.matches) && !playing && !autoplayTimer) return;
+    if (intersection?.isIntersecting === false && !playing && !autoplayTimer) return;
+    if (!viewportFrame) viewportFrame = requestAnimationFrame(checkVisibility);
+  };
+
+  const resize = () => { board?.resize(); render(); queueVisibility(); };
   resize();
   updatePlay();
   root.addEventListener('click', event => {
     const control = event.target.closest('[data-war-control]');
     if (control) activate(control.dataset.warControl);
   });
-  if (board && window.ResizeObserver) new ResizeObserver(resize).observe(map);
-  else if (board) window.addEventListener('resize', resize, { passive: true });
+  if (window.ResizeObserver) {
+    const resizeObserver = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.target === map)) resize();
+      else queueVisibility();
+    });
+    if (board) resizeObserver.observe(map);
+    resizeObserver.observe(root);
+    if (header) resizeObserver.observe(header);
+  } else if (board) window.addEventListener('resize', resize, { passive: true });
   if (window.IntersectionObserver) {
     new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) pause();
-    }).observe(root);
+      intersection = entry;
+      queueVisibility();
+    }, { threshold: [0, .998, 1] }).observe(root);
   }
-  document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
-  const motionChanged = () => { pause(); updatePlay(); };
+  window.addEventListener('scroll', queueVisibility, { passive: true });
+  window.addEventListener('resize', queueVisibility, { passive: true });
+  viewport?.addEventListener('scroll', queueVisibility, { passive: true });
+  viewport?.addEventListener('resize', queueVisibility, { passive: true });
+  root.addEventListener('transitionend', queueVisibility);
+  root.closest('.landing-rhythm-chapter')?.addEventListener('animationend', queueVisibility);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { cancelAutoplay(); pause(); }
+    else queueVisibility();
+  });
+  const motionChanged = () => {
+    if (reduced.matches) { cancelAutoplay(); pause(); }
+    updatePlay();
+    queueVisibility();
+  };
   if (reduced.addEventListener) reduced.addEventListener('change', motionChanged);
   else reduced.addListener?.(motionChanged);
   return activate;

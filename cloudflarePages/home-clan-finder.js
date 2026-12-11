@@ -1,40 +1,23 @@
 const main = '#8L28LJCC';
 const purple = '#2JJ9UG82C';
 const feeder = '#2JPY2LPQ2';
-const sideWars = '#2C0JQ2Y02';
+const higherTownHall = 18;
 
-// These describe the published rosters. A Town Hall shown on one is evidence
-// of roster makeup, not an admission rule or an opening.
-const paths = new Map([
-  ['returning', [[sideWars, 'Side wars give you a way to ease back into attacks.']]],
-  ['farming', [[sideWars, 'A side-war option for when you want a break from upgrades.']]],
-  ['war', [
-    [purple, 'A roster for regular clan wars.'],
-    [feeder, 'The feeder roster plays wars and CWL.'],
-    [main, 'The main clan plays organized, back-to-back wars.'],
-    [sideWars, 'A roster for side wars outside the main CWL lineup.'],
-  ]],
-  ['competitive', [
-    [main, 'The main roster focuses on competitive wars and CWL.'],
-    [feeder, 'The CWL feeder is a starting point for league play.'],
-  ]],
+const higherTownHallPaths = new Map([
+  ['returning', [purple, 'A starting point for higher Town Halls getting back into the game.']],
+  ['farming', [purple, 'A fit for higher Town Halls focusing on farming and upgrades.']],
+  ['war', [main, 'The main clan is for higher Town Halls focused on organized wars.']],
+  ['competitive', [main, 'The main clan is for higher Town Halls focused on competitive wars and CWL.']],
 ]);
+const lowerTownHallPath = [feeder, 'The CWL feeder is the starting point for lower Town Halls.'];
 
 export function findClanMatch(goal, hall, rosters) {
-  if (!Number.isInteger(hall) || hall < 1 || !paths.has(goal)) return null;
-  let closest = null;
-  for (const [tag, reason] of paths.get(goal)) {
-    // The main clan's current recruiting profile focuses on TH18 and TH19.
-    if (tag === main && hall < 18) continue;
-    const roster = rosters.find(item => item.tag === tag);
-    if (!roster) continue;
-    for (const level of roster.levels) {
-      const distance = Math.abs(hall - level);
-      if (distance > 1 || (closest && distance >= closest.distance)) continue;
-      closest = { roster, level, distance, reason };
-    }
-  }
-  return closest;
+  const path = higherTownHallPaths.get(goal);
+  if (!Number.isInteger(hall) || hall < 1 || !path) return null;
+  const [tag, reason] = hall >= higherTownHall ? path : lowerTownHallPath;
+  const roster = rosters.find(item => item.tag === tag);
+  if (!roster) return null;
+  return { roster, reason, representsTownHall: roster.levels.includes(hall) };
 }
 
 export function mountClanFinder(root) {
@@ -83,7 +66,8 @@ export function mountClanFinder(root) {
 
     if (match) {
       setCopy(title, match.roster.name);
-      setCopy(reason, `${match.reason} The roster includes TH${match.level}.`);
+      const rosterNote = match.representsTownHall ? ` The roster includes TH${level}.` : '';
+      setCopy(reason, match.reason + rosterNote);
     } else if (complete && family?.querySelector('.landing-family-loading-grid')) {
       setCopy(title, 'Checking clan rosters');
       setCopy(reason, 'You can also open an Introduction ticket with your player tag.');

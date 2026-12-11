@@ -405,6 +405,7 @@
   white-space:nowrap;
 }
 .war-replay__base b{ color:rgb(var(--outpost-rgb)); font-weight:700; }
+.war-replay__base--attacker > span{ transform:translateX(4px); color:#e2f4c5; font-weight:650; }
 .war-replay__stars{ position:absolute; top:-9px; color:#e6cc91; font-size:9px; font-style:normal; letter-spacing:2px; }
 .war-replay__base--target .war-replay__stars span{ color:#d1b4a0; }
 .war-replay__base--target .war-replay__stars b{ display:none; }
@@ -466,6 +467,17 @@
 @media (max-width:400px){
   .war-replay__header,.war-replay__readout,.war-replay__controls{ padding-inline:9px; gap:6px; }
   .war-replay__controls button{ padding-inline:6px; }
+}
+@media (max-height:500px){
+  .war-replay__header{ padding-block:7px 6px; }
+  .war-replay__map{ height:clamp(76px,23svh,118px); }
+  .war-replay__base{ width:clamp(26px,8svh,34px); }
+  .war-replay__base > span{ font-size:9px; }
+  .war-replay__base--mirror > span{ top:50%; right:calc(100% + 4px); transform:translateY(-50%); }
+  .war-replay__stars{ top:-7px; font-size:8px; }
+  .war-replay__readout{ min-height:44px; padding-block:5px; }
+  .war-replay__controls{ padding-bottom:6px; }
+  .war-replay__controls button{ min-height:36px; }
 }
 
 .clan-finder{
