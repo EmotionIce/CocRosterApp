@@ -34,34 +34,7 @@
 #publicViewLanding .observatory-orbit__axis{ inset:32% -5%; border-color:rgba(214,247,109,.28); transform:rotate(-30deg); }
 #publicViewLanding .observatory-orbit__axis--cross{ inset:32% 1%; border-color:rgba(187,160,255,.2); transform:rotate(35deg); }
 #publicViewLanding .observatory-orbit__caption{ bottom:0; z-index:3; color:#8f9e86; font-size:8px; letter-spacing:.28em; }
-.water-reflection{
-  position:absolute;
-  z-index:0;
-  top:79%;
-  left:18.5%;
-  width:63%;
-  height:24%;
-  overflow:hidden;
-  opacity:.22;
-  mask-image:linear-gradient(#000,transparent 96%);
-  -webkit-mask-image:linear-gradient(#000,transparent 96%);
-  pointer-events:none;
-}
-.water-reflection img{
-  display:block;
-  width:100%;
-  height:100%;
-  object-fit:cover;
-  object-position:50% 80%;
-  transform:scaleY(-1) scaleX(1.08);
-  filter:saturate(.3);
-}
-.water-reflection.is-refracting img{ visibility:hidden; }
 .crest-wave-canvas{ position:absolute; z-index:2; pointer-events:none; }
-#publicViewLanding #landingHeroTitle{
-  text-shadow:calc(-3px * var(--crest-fringe,0)) 0 0 rgb(144 234 255 / var(--crest-fringe,0)),
-    calc(3px * var(--crest-fringe,0)) 0 0 rgb(193 127 252 / var(--crest-fringe,0));
-}
 .water-surface{
   position:relative;
   z-index:2;
@@ -111,10 +84,6 @@
 .water-current__track{ stroke:currentColor; stroke-width:1; opacity:.1; }
 .water-current__bloom{ stroke:currentColor; stroke-width:9; opacity:.08; }
 .water-current__flow{ stroke:currentColor; stroke-width:1.8; opacity:.85; }
-.crest-wave-current{ position:absolute; z-index:3; pointer-events:none; overflow:hidden; }
-.crest-wave-current path{ fill:none; stroke-linecap:round; opacity:0; }
-.water-current__crest-foam{ stroke:#a6b6ed; stroke-width:5; }
-.water-current__crest-wave{ stroke:#e0fcb6; stroke-width:1.7; }
 .water-current__branches path{ stroke:currentColor; stroke-width:1; opacity:.32; }
 .water-current__ripples ellipse{ fill:none; stroke:currentColor; stroke-width:1; opacity:0; }
 .water-current__head{ opacity:0; }
@@ -302,7 +271,6 @@
   .landing-hero__footer{ bottom:40px; }
   .landing-hero__footer > span{ display:none; }
   .water-surface{ height:150px; margin-top:-58px; margin-bottom:-12px; }
-  .water-reflection{ opacity:.16; }
   #publicViewLanding .landing-discovery{ padding-top:32px; }
   #publicViewLanding .landing-family-overview{ padding-top:48px; }
   #publicViewLanding .landing-rhythm .landing-rhythm-chapter{ padding:20px; gap:24px; border-radius:16px; }

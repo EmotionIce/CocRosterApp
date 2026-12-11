@@ -12,6 +12,7 @@
   const preference = window.matchMedia('(prefers-reduced-motion: reduce)');
   const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
   const orbitSystem = root.querySelector('.observatory-orbit__system');
+  const emblem = root.querySelector('.observatory-orbit__emblem');
   const family = root.querySelector('.landing-family-overview');
   const story = root.querySelector('.landing-rhythm');
   const cards = Array.from(root.querySelectorAll('.landing-rhythm-chapter'));
@@ -38,7 +39,6 @@
   let pointer = null;
   let crestWave = null;
   let crestVisible = false;
-  let reflectionVisible = false;
   let crestLoading = false;
   let crestPlayed = false;
   const clamp = value => Math.max(0, Math.min(1, value));
@@ -77,8 +77,7 @@
     const startX = orbitBox.x + orbitBox.width / 2;
     const startY = heroBox.y + heroBox.height - 65;
     const firstY = Math.max(startY + 110, anchors[0] ? anchors[0].y : startY + 240);
-    const currentEntry = `C ${startX} ${startY + 100} ${railX} ${firstY - 90} ${railX} ${firstY}`;
-    let path = `M ${startX} ${startY} ${currentEntry}`;
+    let path = `M ${startX} ${startY} C ${startX} ${startY + 100} ${railX} ${firstY - 90} ${railX} ${firstY}`;
     let previousY = firstY;
     for (const anchor of anchors) {
       const nextY = Math.max(previousY, anchor.y);
@@ -109,8 +108,7 @@
     }
     head.querySelector('circle').setAttribute('r', railX < 10 ? '13' : '22');
     const shellRect = shell.getBoundingClientRect();
-    layout = { width, railX, pageX: shellRect.left || 0, pageY: shellRect.top + window.scrollY, hero: heroBox, startY, endY: previousY, samples, points, branches: branchPoints, cards: cardLayouts, surface: surfaceBox,
-      crestRoute: { orbitY: orbitBox.y, startX, startY, railX, firstY, currentEntry } };
+    layout = { width, railX, pageX: shellRect.left || 0, pageY: shellRect.top + window.scrollY, hero: heroBox, startY, endY: previousY, samples, points, branches: branchPoints, cards: cardLayouts, surface: surfaceBox };
     lastWidth = width;
     dirty = false;
     root.classList.add('water-ready');
@@ -148,31 +146,28 @@
     crestWave = null;
     if (crestPlayed && observer) {
       observer.unobserve(emblem);
-      observer.unobserve(reflection);
       crestVisible = false;
-      reflectionVisible = false;
     }
   };
-  const crestInView = () => crestVisible && reflectionVisible && active() && !preference.matches;
+  const crestInView = () => crestVisible && active() && !preference.matches;
   const prepareCrestWave = async () => {
-    if (!crestInView() || crestPlayed || crestLoading) return;
     crestLoading = true;
     try {
       const [{ createCrestWave }] = await Promise.all([
-        import('./home-crest-wave.js?v=20261211-crest-wave'),
+        import('./home-crest-wave.js?v=20261211-crest-only'),
         emblem.decode(),
       ]);
       if (!crestInView()) return;
       crestPlayed = true;
-      crestWave = createCrestWave({ emblem, reflection, orbitSystem, title: hero.querySelector('h2'), shell });
+      crestWave = createCrestWave({ emblem, orbitSystem });
       if (!crestWave) {
         stopCrestWave();
         return;
       }
-      crestWave.resize(layout.crestRoute);
+      crestWave.resize();
       schedule();
     } catch {
-      // The original emblem and reflection are the fallback during load or GPU failure.
+      // The original emblem stays visible during load or GPU failure.
       crestPlayed = true;
       stopCrestWave();
     } finally {
@@ -184,7 +179,7 @@
     if (!active()) return;
     if (dirty) {
       measure();
-      if (layout) crestWave?.resize(layout.crestRoute);
+      crestWave?.resize();
     }
     if (!layout) return;
     const reduced = preference.matches;
@@ -257,7 +252,6 @@
     if (observer) observer.disconnect();
     observer = null;
     crestVisible = false;
-    reflectionVisible = false;
     stopCrestWave();
     visibleCards.clear();
     if (frame) window.cancelAnimationFrame(frame);
@@ -275,10 +269,8 @@
     } else {
       observer = new window.IntersectionObserver(entries => {
         for (const entry of entries) {
-          if (entry.target === emblem || entry.target === reflection) {
-            const inView = entry.isIntersecting && entry.intersectionRatio >= .55;
-            if (entry.target === emblem) crestVisible = inView;
-            else reflectionVisible = inView;
+          if (entry.target === emblem) {
+            crestVisible = entry.isIntersecting && entry.intersectionRatio >= .55;
             continue;
           }
           if (entry.isIntersecting) entry.target.classList.add('is-life-revealed');
@@ -293,30 +285,11 @@
         schedule();
       }, { threshold: [.08, .55] });
       targets.forEach(node => observer.observe(node));
-      if (emblem && orbitSystem && !crestPlayed) {
-        observer.observe(emblem);
-        observer.observe(reflection);
-      }
+      if (emblem && orbitSystem && !crestPlayed) observer.observe(emblem);
     }
     invalidate();
   };
 
-  // Reuse the already cached emblem; the reflection requires no extra asset.
-  const orbit = root.querySelector('.observatory-orbit');
-  const emblem = orbit && orbit.querySelector('.observatory-orbit__emblem');
-  let reflection = null;
-  if (emblem) {
-    reflection = document.createElement('span');
-    reflection.className = 'water-reflection';
-    reflection.setAttribute('aria-hidden', 'true');
-    const image = document.createElement('img');
-    image.src = emblem.getAttribute('src');
-    image.alt = '';
-    image.width = emblem.width;
-    image.height = emblem.height;
-    reflection.appendChild(image);
-    (orbitSystem || orbit).appendChild(reflection);
-  }
   if (orbitSystem) {
     hero.addEventListener('pointermove', event => {
       if (event.pointerType === 'touch' || preference.matches || !finePointer.matches || !active()) return;
