@@ -1,4 +1,4 @@
-/* One event-driven frame for water, pointer depth and the Life enhancements. */
+/* One shared frame for water, pointer depth and the home reveals. */
 (() => {
   const root = document.querySelector('[data-landing-experience="observatory"]');
   if (!root || !window.matchMedia) return;
@@ -36,6 +36,11 @@
   let scrollDirty = true;
   let pointerDirty = false;
   let pointer = null;
+  let crestWave = null;
+  let crestVisible = false;
+  let reflectionVisible = false;
+  let crestLoading = false;
+  let crestPlayed = false;
   const clamp = value => Math.max(0, Math.min(1, value));
   const active = () => !document.hidden && !root.classList.contains('hidden');
 
@@ -72,7 +77,8 @@
     const startX = orbitBox.x + orbitBox.width / 2;
     const startY = heroBox.y + heroBox.height - 65;
     const firstY = Math.max(startY + 110, anchors[0] ? anchors[0].y : startY + 240);
-    let path = `M ${startX} ${startY} C ${startX} ${startY + 100} ${railX} ${firstY - 90} ${railX} ${firstY}`;
+    const currentEntry = `C ${startX} ${startY + 100} ${railX} ${firstY - 90} ${railX} ${firstY}`;
+    let path = `M ${startX} ${startY} ${currentEntry}`;
     let previousY = firstY;
     for (const anchor of anchors) {
       const nextY = Math.max(previousY, anchor.y);
@@ -103,7 +109,8 @@
     }
     head.querySelector('circle').setAttribute('r', railX < 10 ? '13' : '22');
     const shellRect = shell.getBoundingClientRect();
-    layout = { width, railX, pageX: shellRect.left || 0, pageY: shellRect.top + window.scrollY, hero: heroBox, startY, endY: previousY, samples, points, branches: branchPoints, cards: cardLayouts, surface: surfaceBox };
+    layout = { width, railX, pageX: shellRect.left || 0, pageY: shellRect.top + window.scrollY, hero: heroBox, startY, endY: previousY, samples, points, branches: branchPoints, cards: cardLayouts, surface: surfaceBox,
+      crestRoute: { orbitY: orbitBox.y, startX, startY, railX, firstY, currentEntry } };
     lastWidth = width;
     dirty = false;
     root.classList.add('water-ready');
@@ -136,12 +143,57 @@
     surface.style.setProperty('--water-lift', (-ease * 24).toFixed(2) + 'px');
     surface.style.setProperty('--water-sheen', (ease * 36).toFixed(2) + 'px');
   };
-  const render = () => {
+  const stopCrestWave = () => {
+    crestWave?.dispose();
+    crestWave = null;
+    if (crestPlayed && observer) {
+      observer.unobserve(emblem);
+      observer.unobserve(reflection);
+      crestVisible = false;
+      reflectionVisible = false;
+    }
+  };
+  const crestInView = () => crestVisible && reflectionVisible && active() && !preference.matches;
+  const prepareCrestWave = async () => {
+    if (!crestInView() || crestPlayed || crestLoading) return;
+    crestLoading = true;
+    try {
+      const [{ createCrestWave }] = await Promise.all([
+        import('./home-crest-wave.js?v=20261211-crest-wave'),
+        emblem.decode(),
+      ]);
+      if (!crestInView()) return;
+      crestPlayed = true;
+      crestWave = createCrestWave({ emblem, reflection, orbitSystem, title: hero.querySelector('h2'), shell });
+      if (!crestWave) {
+        stopCrestWave();
+        return;
+      }
+      crestWave.resize(layout.crestRoute);
+      schedule();
+    } catch {
+      // The original emblem and reflection are the fallback during load or GPU failure.
+      crestPlayed = true;
+      stopCrestWave();
+    } finally {
+      crestLoading = false;
+    }
+  };
+  const render = time => {
     frame = 0;
     if (!active()) return;
-    if (dirty) measure();
+    if (dirty) {
+      measure();
+      if (layout) crestWave?.resize(layout.crestRoute);
+    }
     if (!layout) return;
     const reduced = preference.matches;
+    if (crestWave) {
+      if (crestInView() && crestWave.draw(time)) schedule();
+      else stopCrestWave();
+    } else if (crestInView() && !crestPlayed && !crestLoading) {
+      prepareCrestWave();
+    }
     if (pointerDirty && orbitSystem) {
       const bounds = layout.hero;
       const enabled = pointer && finePointer.matches && !reduced;
@@ -153,7 +205,7 @@
       orbitSystem.style.setProperty('--orbit-rotate-y', (x * 8).toFixed(2) + 'deg');
       pointerDirty = false;
     }
-    // Pointer frames only update the four transform inputs, never the SVGs.
+    // The scroll-driven paths stay untouched on pointer and crest frames.
     if (!scrollDirty) return;
     scrollDirty = false;
     const viewY = window.scrollY - layout.pageY;
@@ -195,12 +247,18 @@
     dirty = true;
     scrollDirty = true;
     root.classList.toggle('is-home-active', active());
-    if (!active() && frame) { window.cancelAnimationFrame(frame); frame = 0; }
+    if (!active()) {
+      stopCrestWave();
+      if (frame) { window.cancelAnimationFrame(frame); frame = 0; }
+    }
     schedule();
   };
   const syncMotion = () => {
     if (observer) observer.disconnect();
     observer = null;
+    crestVisible = false;
+    reflectionVisible = false;
+    stopCrestWave();
     visibleCards.clear();
     if (frame) window.cancelAnimationFrame(frame);
     frame = 0;
@@ -217,6 +275,12 @@
     } else {
       observer = new window.IntersectionObserver(entries => {
         for (const entry of entries) {
+          if (entry.target === emblem || entry.target === reflection) {
+            const inView = entry.isIntersecting && entry.intersectionRatio >= .55;
+            if (entry.target === emblem) crestVisible = inView;
+            else reflectionVisible = inView;
+            continue;
+          }
           if (entry.isIntersecting) entry.target.classList.add('is-life-revealed');
           if (entry.target === hero) hero.classList.toggle('is-hero-in-view', entry.isIntersecting);
           if (entry.target === family) family.classList.toggle('is-family-in-view', entry.isIntersecting);
@@ -227,8 +291,12 @@
         }
         scrollDirty = true;
         schedule();
-      }, { threshold: .08 });
+      }, { threshold: [.08, .55] });
       targets.forEach(node => observer.observe(node));
+      if (emblem && orbitSystem && !crestPlayed) {
+        observer.observe(emblem);
+        observer.observe(reflection);
+      }
     }
     invalidate();
   };
@@ -236,8 +304,9 @@
   // Reuse the already cached emblem; the reflection requires no extra asset.
   const orbit = root.querySelector('.observatory-orbit');
   const emblem = orbit && orbit.querySelector('.observatory-orbit__emblem');
+  let reflection = null;
   if (emblem) {
-    const reflection = document.createElement('span');
+    reflection = document.createElement('span');
     reflection.className = 'water-reflection';
     reflection.setAttribute('aria-hidden', 'true');
     const image = document.createElement('img');
@@ -270,8 +339,10 @@
   }, { passive: true });
   document.addEventListener('visibilitychange', () => {
     root.classList.toggle('is-home-active', active());
-    if (document.hidden && frame) { window.cancelAnimationFrame(frame); frame = 0; }
-    else { scrollDirty = true; schedule(); }
+    if (document.hidden) {
+      stopCrestWave();
+      if (frame) { window.cancelAnimationFrame(frame); frame = 0; }
+    } else { scrollDirty = true; schedule(); }
   });
   if (preference.addEventListener) preference.addEventListener('change', syncMotion);
   else if (preference.addListener) preference.addListener(syncMotion);

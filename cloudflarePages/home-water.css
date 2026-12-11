@@ -1,4 +1,4 @@
-/* Home art direction. Motion uses transforms/opacity and one event-driven water frame. */
+/* Home art direction. The water and crest share a frame. */
 #publicViewLanding{
   --water-gutter:52px;
   --home-violet:#bba0ff;
@@ -56,6 +56,12 @@
   transform:scaleY(-1) scaleX(1.08);
   filter:saturate(.3);
 }
+.water-reflection.is-refracting img{ visibility:hidden; }
+.crest-wave-canvas{ position:absolute; z-index:2; pointer-events:none; }
+#publicViewLanding #landingHeroTitle{
+  text-shadow:calc(-3px * var(--crest-fringe,0)) 0 0 rgb(144 234 255 / var(--crest-fringe,0)),
+    calc(3px * var(--crest-fringe,0)) 0 0 rgb(193 127 252 / var(--crest-fringe,0));
+}
 .water-surface{
   position:relative;
   z-index:2;
@@ -105,6 +111,10 @@
 .water-current__track{ stroke:currentColor; stroke-width:1; opacity:.1; }
 .water-current__bloom{ stroke:currentColor; stroke-width:9; opacity:.08; }
 .water-current__flow{ stroke:currentColor; stroke-width:1.8; opacity:.85; }
+.crest-wave-current{ position:absolute; z-index:3; pointer-events:none; overflow:hidden; }
+.crest-wave-current path{ fill:none; stroke-linecap:round; opacity:0; }
+.water-current__crest-foam{ stroke:#a6b6ed; stroke-width:5; }
+.water-current__crest-wave{ stroke:#e0fcb6; stroke-width:1.7; }
 .water-current__branches path{ stroke:currentColor; stroke-width:1; opacity:.32; }
 .water-current__ripples ellipse{ fill:none; stroke:currentColor; stroke-width:1; opacity:0; }
 .water-current__head{ opacity:0; }
@@ -242,7 +252,7 @@
 #publicViewLanding .landing-conclusion{ position:relative; margin-top:32px; padding-block:64px 80px; border-top:1px solid rgba(214,247,109,.15); }
 #publicViewLanding .landing-invitation h3{ color:var(--turtle-cream); }
 
-/* Timelines pause offscreen and in background tabs. JS never renders continuously. */
+/* Timelines pause offscreen and in background tabs. */
 @media (prefers-reduced-motion:no-preference){
   #publicViewLanding .family-motion-ready .landing-family-roster__meter i{ animation:landing-family-meter-in 1.1s cubic-bezier(.16,1,.3,1) both paused; }
   #publicViewLanding.is-home-active .is-family-in-view .landing-family-roster__meter i{ animation-play-state:running; }
