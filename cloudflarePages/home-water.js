@@ -290,6 +290,54 @@
     invalidate();
   };
 
+  const replay = root.querySelector('[data-war-replay]');
+  if (replay) {
+    const loadReplay = async event => {
+      const control = event.target.closest('[data-war-control]');
+      if (!control || replay.getAttribute('aria-busy') === 'true') return;
+      replay.setAttribute('aria-busy', 'true');
+      try {
+        const { mountWarReplay } = await import('./home-war-replay.js?v=20261211-home-stories');
+        const activate = mountWarReplay(replay);
+        replay.removeEventListener('click', loadReplay);
+        activate(control.dataset.warControl);
+      } catch {
+        replay.dataset.beat = '2';
+        replay.querySelector('[data-war-beat="0"]').hidden = true;
+        replay.querySelector('[data-war-beat="2"]').hidden = false;
+        replay.querySelector('[data-war-before]').hidden = true;
+        replay.querySelector('[data-war-after]').hidden = false;
+        replay.querySelector('[data-war-control="play"] b').textContent = 'Try replay again';
+      } finally {
+        replay.removeAttribute('aria-busy');
+      }
+    };
+    replay.addEventListener('click', loadReplay);
+  }
+
+  const finder = root.querySelector('[data-clan-finder]');
+  if (finder) {
+    let loading = false;
+    const loadFinder = async () => {
+      if (loading) return;
+      loading = true;
+      try {
+        const { mountClanFinder } = await import('./home-clan-finder.js?v=20261211-home-stories');
+        mountClanFinder(finder);
+        finder.removeEventListener('focusin', loadFinder);
+        finder.removeEventListener('change', loadFinder);
+      } catch {
+        finder.querySelector('[data-finder-title]').textContent = 'Find a fit on Discord';
+        finder.querySelector('[data-finder-reason]').textContent = 'Open an Introduction ticket with your player tag and goal.';
+        finder.querySelector('[data-finder-actions]').hidden = false;
+      } finally {
+        loading = false;
+      }
+    };
+    finder.addEventListener('focusin', loadFinder);
+    finder.addEventListener('change', loadFinder);
+  }
+
   if (orbitSystem) {
     hero.addEventListener('pointermove', event => {
       if (event.pointerType === 'touch' || preference.matches || !finePointer.matches || !active()) return;

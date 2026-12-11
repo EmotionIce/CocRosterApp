@@ -614,6 +614,7 @@
         const url = normalizeHttpUrl(urlRaw);
         setDiscordLinkTarget($("#openDiscordLink"), url);
         setDiscordLinkTarget($("#landingHeroDiscordCta"), url);
+        setDiscordLinkTarget($("#landingFinderDiscordCta"), url);
         setDiscordLinkTarget($("#landingBottomDiscordCta"), url);
     };
 
@@ -641,25 +642,51 @@
         target.replaceChildren(fragment);
     };
 
-    // Render the compact player-fit lanes from the managed profile.
+    // Keep a native selection while refreshing the managed playstyle labels.
     const renderLandingDiscoveryLanes_ = (lanesRaw) => {
-        replaceLandingProfileList_("landingDiscoveryLanes", lanesRaw, (laneRaw, index) => {
+        const target = $("#landingDiscoveryLanes");
+        if (!target || !Array.isArray(lanesRaw) || !lanesRaw.length) return;
+        const selected = target.querySelector("input:checked")?.value;
+        const focused = target.contains(document.activeElement) ? document.activeElement.value : "";
+        const goals = new Map([["returning", "returning"], ["farming", "farming"], ["war-focused", "war"], ["competitive", "competitive"]]);
+        const used = new Set();
+        const namedGoals = lanesRaw.map((lane) => {
+            const goal = goals.get(toStr(lane && lane.label).trim().toLowerCase());
+            if (!goal || used.has(goal)) return "";
+            used.add(goal);
+            return goal;
+        });
+        const remainingGoals = Array.from(goals.values()).filter((goal) => !used.has(goal));
+        const lanes = document.createDocumentFragment();
+        let focusTarget;
+        lanesRaw.forEach((laneRaw, index) => {
             const lane = isPlainObject_(laneRaw) ? laneRaw : {};
             const label = toStr(lane.label).trim();
             const value = toStr(lane.value).trim();
-            if (!label && !value) return null;
-            const article = document.createElement("article");
-            article.className = "landing-fit-lane";
-            article.setAttribute("role", "listitem");
-            const number = document.createElement("span");
-            number.textContent = String(index + 1).padStart(2, "0");
+            if (!label && !value) return;
+            const goal = namedGoals[index] || remainingGoals.shift();
+            const item = el(goal ? "label" : "div", "landing-fit-lane");
+            if (goal) {
+                const input = document.createElement("input");
+                input.type = "radio";
+                input.name = "landingPlaystyle";
+                input.value = goal;
+                input.checked = selected === goal;
+                if (focused === goal) focusTarget = input;
+                item.appendChild(input);
+            }
+            const copy = document.createElement("span");
             const strong = document.createElement("strong");
             strong.textContent = label;
-            const body = document.createElement("p");
+            const body = document.createElement("small");
             body.textContent = value;
-            article.append(number, strong, body);
-            return article;
+            copy.append(strong, body);
+            item.appendChild(copy);
+            lanes.appendChild(item);
         });
+        if (!lanes.childNodes.length) return;
+        target.replaceChildren(lanes);
+        if (focusTarget) focusTarget.focus({ preventScroll: true });
     };
 
     // Render every configured journey step so profile entries are never silently discarded.
@@ -8891,21 +8918,25 @@
         landingSquareMediaLoadObserver.observe(slot);
     };
 
-    // Handle count unique tags across active roster roles.
-    const countUniqueTagsAcrossActiveRosterRoles = (rosterRaw) => {
+    // Count the active roster and collect the Town Halls it represents in one pass.
+    const summarizeLandingRoster = (rosterRaw) => {
         const roster = rosterRaw && typeof rosterRaw === "object" ? rosterRaw : {};
         const pool = []
             .concat(Array.isArray(roster.main) ? roster.main : [])
             .concat(Array.isArray(roster.subs) ? roster.subs : []);
         const seen = Object.create(null);
+        const townHalls = new Set();
         let count = 0;
         for (let i = 0; i < pool.length; i++) {
-            const tag = normalizeClanTag(pool[i] && pool[i].tag);
+            const player = pool[i];
+            const tag = normalizeClanTag(player && player.tag);
             if (!tag || seen[tag]) continue;
             seen[tag] = true;
+            const level = toNonNegativeInt(player.th != null ? player.th : player.townHallLevel);
+            if (level > 0) townHalls.add(level);
             count++;
         }
-        return count;
+        return { count, townHalls };
     };
 
     // Render landing clan family.
@@ -8927,23 +8958,27 @@
         }
 
         let totalMembers = 0;
-        const rosterMemberCounts = [];
+        const models = buildRosterNavigatorModels(rosters);
+        const rosterSummaries = [];
         let maxMembers = 1;
 
         for (let i = 0; i < rosters.length; i++) {
-            const members = countUniqueTagsAcrossActiveRosterRoles(rosters[i]);
-            rosterMemberCounts.push(members);
-            if (members > maxMembers) maxMembers = members;
+            const summary = summarizeLandingRoster(rosters[i]);
+            rosterSummaries.push(summary);
+            if (summary.count > maxMembers) maxMembers = summary.count;
         }
 
         for (let i = 0; i < rosters.length; i++) {
             const roster = rosters[i] && typeof rosters[i] === "object" ? rosters[i] : {};
             const titleText = toStr(roster.title).trim() || "Unnamed roster";
-            const members = rosterMemberCounts[i];
+            const {count: members, townHalls} = rosterSummaries[i];
             totalMembers += members;
             const playersLabel = toStr(family.playersLabel).trim() || "Rostered players";
             const row = el("article", "landing-family-roster__row");
             row.setAttribute("role", "listitem");
+            row.dataset.finderClan = normalizeClanTag(roster.connectedClanTag);
+            row.dataset.finderLevels = Array.from(townHalls).join(",");
+            row.dataset.finderAnchor = models[i].anchorId;
             row.style.setProperty("--landing-family-fill", String(Math.min(1, members / Math.max(1, maxMembers))).slice(0, 6));
 
             const index = el("span", "landing-family-roster__index", String(i + 1).padStart(2, "0"));
@@ -10242,6 +10277,17 @@
         if (landingHeroRostersCta) {
             landingHeroRostersCta.addEventListener("click", () => {
                 setPublicView(PUBLIC_VIEW_VALUES.rosters);
+            });
+        }
+        const finderRosterLink = $("[data-finder-roster-link]");
+        if (finderRosterLink) {
+            finderRosterLink.addEventListener("click", (event) => {
+                if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                const anchorId = parseRosterAnchorHash(finderRosterLink.hash);
+                if (!anchorId) return;
+                event.preventDefault();
+                setPublicView(PUBLIC_VIEW_VALUES.rosters);
+                if (!jumpToRosterAnchor(anchorId, { smooth: false })) window.location.hash = anchorId;
             });
         }
         const landingBottomLeaderboardCta = $("#landingBottomLeaderboardCta");

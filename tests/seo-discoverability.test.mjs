@@ -50,7 +50,10 @@ test("structured data describes the website and independent clan-family organiza
 test("important recruiting claims are visible to visitors and crawlers alike", () => {
   const discovery = indexHtml.match(/<section class="landing-chapter landing-discovery"[\s\S]*?<\/section>/);
   assert.ok(discovery, "expected a visible clan-family overview");
-  assert.doesNotMatch(discovery[0], /\bhidden\b|display\s*:\s*none/i);
+  const introduction = discovery[0].match(/^<section[\s\S]*?<div class="landing-discovery__intro"[\s\S]*?<\/div>/);
+  assert.ok(introduction, "expected the clan-family introduction before the finder");
+  assert.doesNotMatch(introduction[0], /\bhidden\b|display\s*:\s*none/i);
+  assert.equal((discovery[0].match(/type="radio" name="landingPlaystyle"/g) || []).length, 4);
   for (const phrase of ["Clash of Clans", "clan family", "returning players", "top-level competitors", "higher CWL"]) {
     assert.match(discovery[0], new RegExp(phrase, "i"));
   }

@@ -79,7 +79,7 @@
   </script>
   <link rel="stylesheet" href="./styles.css?v=20261208-score-texture" />
   <link rel="stylesheet" href="./observatory.css?v=20260930c" />
-  <link rel="stylesheet" href="./home-water.css?v=20261211-crest-only" />
+  <link rel="stylesheet" href="./home-water.css?v=20261211-home-stories" />
 </head>
 <body style="margin:0;">
 <div class="container public-shell" data-active-view="landing">
@@ -187,11 +187,39 @@
           <p id="landingDiscoveryBody">TURTLE brings returning players, farmers, war attackers, and top-level competitors
             into one Clash of Clans clan family. Start where you fit. Move when you are ready.</p>
         </div>
-        <div id="landingDiscoveryLanes" class="landing-fit-lanes" role="list" aria-label="Ways to play in the TURTLE clan family">
-          <article class="landing-fit-lane" role="listitem"><span>01</span><strong>Returning</strong><p>Find your rhythm</p></article>
-          <article class="landing-fit-lane" role="listitem"><span>02</span><strong>Farming</strong><p>Build without pressure</p></article>
-          <article class="landing-fit-lane" role="listitem"><span>03</span><strong>War-focused</strong><p>Practice. Plan. Perform.</p></article>
-          <article class="landing-fit-lane" role="listitem"><span>04</span><strong>Competitive</strong><p>Push into higher CWL</p></article>
+        <div class="clan-finder" data-clan-finder>
+          <fieldset class="clan-finder__goals">
+            <legend>Find your clan</legend>
+            <div id="landingDiscoveryLanes" class="landing-fit-lanes">
+              <label class="landing-fit-lane"><input type="radio" name="landingPlaystyle" value="returning" /><span><strong>Returning</strong><small>Find your rhythm</small></span></label>
+              <label class="landing-fit-lane"><input type="radio" name="landingPlaystyle" value="farming" /><span><strong>Farming</strong><small>Build without pressure</small></span></label>
+              <label class="landing-fit-lane"><input type="radio" name="landingPlaystyle" value="war" /><span><strong>War-focused</strong><small>Practice. Plan. Perform.</small></span></label>
+              <label class="landing-fit-lane"><input type="radio" name="landingPlaystyle" value="competitive" /><span><strong>Competitive</strong><small>Push into higher CWL</small></span></label>
+            </div>
+          </fieldset>
+          <label class="clan-finder__hall" for="landingFinderTownHall">
+            <span>Town Hall</span>
+            <select id="landingFinderTownHall" data-finder-town-hall>
+              <option value="">Choose level</option>
+              <option value="19">TH19</option><option value="18">TH18</option><option value="17">TH17</option>
+              <option value="16">TH16</option><option value="15">TH15</option><option value="14">TH14</option>
+              <option value="13">TH13</option><option value="12">TH12</option><option value="11">TH11</option>
+              <option value="10">TH10</option><option value="9">TH9</option><option value="8">TH8</option>
+              <option value="7">TH7</option><option value="6">TH6</option><option value="5">TH5</option>
+              <option value="4">TH4</option><option value="3">TH3</option><option value="2">TH2</option><option value="1">TH1</option>
+            </select>
+          </label>
+          <div class="clan-finder__result">
+            <div class="clan-finder__summary" role="status" aria-atomic="true">
+              <h4 data-finder-title>Your starting point</h4>
+              <p data-finder-reason>Choose a playstyle and Town Hall level to see a suggestion.</p>
+            </div>
+            <div class="clan-finder__scene" data-finder-scene aria-hidden="true"><i></i></div>
+            <div class="clan-finder__actions" data-finder-actions hidden>
+              <a id="landingFinderDiscordCta" href="https://discord.gg/turtlecoc" target="_blank" rel="noopener noreferrer">Start an Introduction</a>
+              <a data-finder-roster-link hidden>View roster</a>
+            </div>
+          </div>
         </div>
         <p class="landing-discovery__disclaimer">
           Clash of Clans is a trademark of Supercell. TURTLE is an independent community and is not endorsed by or affiliated with Supercell.
@@ -220,19 +248,31 @@
           <div class="landing-rhythm__chapters">
             <article class="landing-rhythm-chapter is-active" data-landing-rhythm-chapter="0">
               <div class="landing-rhythm-scene landing-rhythm-scene--war is-active" data-landing-rhythm-scene="0"
-                role="group" aria-label="On war day, hit your mirror, follow the rules, and finish both attacks">
-                <div class="landing-life-panel__top"><span>WAR</span></div>
+                data-war-replay data-beat="0" role="group" aria-labelledby="warReplayTitle">
                 <div class="landing-war-plan">
-                  <div class="landing-war-plan__brief">
-                    <span>WAR DAY</span>
-                    <strong>Hit your mirror</strong>
-                    <small>Follow rules</small>
-                    <span class="landing-war-stars" aria-hidden="true">&#9733; &#9733; &#9733;</span>
+                  <div class="war-replay__header">
+                    <div><h4 id="warReplayTitle">The last three stars</h4><p>BLAZIN Turtlez vs. <bdi dir="auto">ابطال سوريا</bdi></p></div>
+                    <time datetime="2026-11-09">Nov 9, 2026</time>
                   </div>
-                  <i class="landing-war-plan__link" aria-hidden="true"></i>
-                  <div class="landing-war-attacks">
-                    <span class="landing-war-attack landing-war-attack--one"><b>01</b><em>ATTACK</em><strong>USED &check;</strong></span>
-                    <span class="landing-war-attack landing-war-attack--two"><b>02</b><em>ATTACK</em><strong>USED &check;</strong></span>
+                  <div class="war-replay__map" data-war-map aria-hidden="true">
+                    <div class="war-replay__terrain"></div>
+                    <div class="war-replay__base war-replay__base--attacker"><i></i><span>Attacker <b>#7</b></span></div>
+                    <div class="war-replay__base war-replay__base--mirror"><i></i><span>Mirror <b>#7</b></span><em class="war-replay__stars">★★★</em></div>
+                    <div class="war-replay__base war-replay__base--target"><i></i><span>Target <b>#10</b></span><em class="war-replay__stars"><span>☆☆☆</span><b>★★★</b></em></div>
+                  </div>
+                  <div class="war-replay__readout" aria-live="polite" aria-atomic="true">
+                    <p data-war-beat="0">The #7 mirror already had three stars.</p>
+                    <p data-war-beat="1" hidden>Base #10 was the last one with stars left.</p>
+                    <p data-war-beat="2" hidden>100% on #10 added three stars, taking BLAZIN Turtlez from 27 to 30.</p>
+                    <span class="war-replay__score" aria-hidden="true"><b data-war-before>27</b><b data-war-after hidden>30</b><span>★</span></span>
+                  </div>
+                  <div class="war-replay__controls">
+                    <button type="button" data-war-control="play" class="war-replay__play"><span aria-hidden="true"></span><b>Play replay</b></button>
+                    <div class="war-replay__steps" role="group" aria-label="Replay chapters">
+                      <button type="button" data-war-control="0" aria-current="step">Board</button>
+                      <button type="button" data-war-control="1">Target</button>
+                      <button type="button" data-war-control="2">Result</button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -420,8 +460,8 @@
 
 
   <script src="./public-config.js?v=20260721a"></script>
-  <script defer src="./client.js?v=20261208-score-texture"></script>
-  <script defer src="./home-water.js?v=20261211-crest-only"></script>
+  <script defer src="./client.js?v=20261211-home-stories"></script>
+  <script defer src="./home-water.js?v=20261211-home-stories"></script>
 </body>
 </html>
 
