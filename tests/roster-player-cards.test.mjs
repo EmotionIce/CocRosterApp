@@ -205,7 +205,7 @@ test("player profiles render a loading screen for both war modes", () => {
 });
 
 test("the profile leads with performance, fractional stars and a bounded attack trend", () => {
-  const { renderProfile, buildProfileAttackTrend, getProfileStarCountRanges } = loadRosterCardInternals();
+  const { renderProfile, getProfileStarCountRanges } = loadRosterCardInternals();
   const player = { tag: "#P0L", name: "Alpha", troops: [{ name: "Archer", level: 5, maxLevel: 12 }], trophies: 1500 };
   const stats = { attacksMade: 12, countedAttacks: 12, starsTotal: 28, totalDestruction: 1092, threeStarCount: 6, starCounts: [0, 2, 4, 6] };
   const wars = Array.from({ length: 6 }, (_, i) => ({ warId: "war-" + i, endedAt: "2026-10-0" + (i + 1), stars: [i < 2 ? 1 : 2, 3] }));
@@ -217,16 +217,28 @@ test("the profile leads with performance, fractional stars and a bounded attack 
   assert.match(html, /profile-disclosure--performance is-open/);
   assert.match(html, /Avg stars[\s\S]*2\.33[\s\S]*--star-fill:33\.3%[\s\S]*91%/);
   for (const label of ["2 1-star attacks", "4 2-star attacks", "6 3-star attacks"]) assert.ok(html.includes(label));
-  assert.match(html, /Last 5 attacks/);
-  assert.match(html, /selected>Last 10 attacks/);
-  const attacks = [1, 0, 3, 1, 3, 2, 3, 3, 3, 3];
-  assert.deepEqual(Array.from(buildProfileAttackTrend(attacks, 5, "triples"), point => point.average), [0.4, 0.6, 0.6, 0.8, 0.8]);
-  assert.deepEqual(Array.from(buildProfileAttackTrend(attacks, 5, "stars"), point => point.average), [1.8, 2.4, 2.4, 2.8, 2.8]);
+  assert.match(html, /Avg stars · 12 attacks charted/);
+  assert.match(html, /data-range-label="Attack 12" data-average="3.00"/);
+  assert.doesNotMatch(html, /Rolling average|3-star rate|Last 10 attacks/);
   const legacy = { countedAttacks: 6, starsTotal: 11, threeStarCount: 2 };
   assert.deepEqual(Array.from(getProfileStarCountRanges(legacy, []), range => Array.from(range)), [[1, 3], [1, 2], [2, 2]]);
 });
 
-test("legacy attack history uses only ordered or provable finalized results", () => {
+test("the trend includes every attack in ten independent, consecutive groups", () => {
+  const { buildProfileAttackTrend } = loadRosterCardInternals();
+  const attacks = Array.from({ length: 100 }, (_, i) => ({ count: 1, starsTotal: Math.floor(i / 10) % 4 }));
+  const points = buildProfileAttackTrend(attacks);
+  assert.deepEqual(Array.from(points, ({ first, last, average }) => [first, last, average]),
+    Array.from({ length: 10 }, (_, i) => [i * 10 + 1, (i + 1) * 10, i % 4]));
+  const uneven = buildProfileAttackTrend(attacks.concat([{ count: 3, starsTotal: 7 }]));
+  assert.equal(uneven.length, 10);
+  assert.equal(uneven.at(-1).last, 103);
+  assert.equal(uneven.some(({ last }) => last === 101 || last === 102), false);
+  assert.ok(Math.abs(uneven.reduce((sum, point) => sum + point.average * (point.last - point.first + 1), 0) - 137) < 1e-9);
+  assert.deepEqual(Array.from(buildProfileAttackTrend(attacks.slice(0, 2)), point => point.last), [1, 2]);
+});
+
+test("legacy trend includes whole finalized war totals and excludes live results", () => {
   const { getProfileWarAttackHistory } = loadRosterCardInternals();
   const tag = "#P0L";
   const war = (date, stats, authoritative = true) => ({ finalizedAt: date, authoritative, statsByTag: { [tag]: stats } });
@@ -246,8 +258,23 @@ test("legacy attack history uses only ordered or provable finalized results", ()
     { warTag: "#CW2", state: "inWar", starsByTag: { [tag]: 3 } },
   ] };
   const history = getProfileWarAttackHistory({ warPerformance, rosterCwlStats }, tag);
-  assert.deepEqual(Array.from(history.overall), [2, 2, 0]);
-  assert.deepEqual(Array.from(history.cwl), [0]);
+  assert.deepEqual(Array.from(history.overall, ({ count, starsTotal }) => [count, starsTotal]), [[1, 2], [1, 2], [2, 2], [1, 0]]);
+  assert.deepEqual(Array.from(history.cwl, ({ count, starsTotal }) => [count, starsTotal]), [[1, 0]]);
+});
+
+test("the cross-clan trend uses earlier roster history and deduplicates the canonical war", () => {
+  const { getProfileWarAttackHistory } = loadRosterCardInternals();
+  const tag = "#P0L";
+  const war = (day, count, total) => ({
+    authoritative: true, finalizedAt: "2026-11-0" + day,
+    statsByTag: { [tag]: { countedAttacks: count, starsTotal: total } },
+  });
+  const warPerformance = { stage: "cutover", byTag: { [tag]: { recentAttacks: { regular: [{ warId: "new", endedAt: "2026-11-03", stars: [3, 1] }] } } } };
+  const history = getProfileWarAttackHistory({ warPerformance, warHistoryRosters: [
+    { warPerformance: { regularWarHistoryByKey: { new: war(3, 2, 4) } } },
+    { warPerformance: { regularWarHistoryByKey: { old: war(1, 2, 3) } } },
+  ] }, tag);
+  assert.deepEqual(Array.from(history.regular, ({ count, starsTotal }) => [count, starsTotal]), [[2, 3], [1, 3], [1, 1]]);
 });
 
 test("public cards use one projection marker and keep the source in the player profile", () => {

@@ -120,7 +120,7 @@
         activeTag: "",
         activeRosterId: "",
         activeContext: null,
-        longTermView: { segment: "overall", trends: {}, open: true },
+        longTermView: { segment: "overall", open: true },
         requestToken: 0,
         bodyOverflow: "",
         bodyPaddingRight: "",
@@ -1411,6 +1411,7 @@
     const readOrderedWarStars = (stats) => {
         if (Array.isArray(stats.attackStars) && stats.attackStars.length === stats.countedAttacks) return stats.attackStars;
         const count = stats.countedAttacks;
+        if (!Number.isSafeInteger(stats.starsTotal)) return [];
         const average = stats.starsTotal / count;
         // Order is immaterial if every attack earned the same number of stars.
         const allSame = count === 1 || average === 0 || average === 3 || (average === 2 && stats.threeStarCount === 0);
@@ -1418,57 +1419,79 @@
     };
 
     const getProfileWarAttackHistory = (context, tag) => {
-        const performance = context && context.warPerformance;
+        const performance = context?.warPerformance;
         const entry = getWarPerformancePlayerEntry(performance, tag);
-        const recent = entry.recentAttacks || {};
         const wars = { regular: new Map(), cwl: new Map() };
-        const add = (mode, id, endedAt, stars) => {
-            const time = parseWarTimestampMs(endedAt);
-            if (!id || !time || !Array.isArray(stars) || !stars.length || !stars.every(isAttackStar) || wars[mode].has(id)) return;
-            wars[mode].set(id, { id, time, stars });
+        const add = (mode, id, time, outcomes, stats) => {
+            if (!id || !time) return;
+            const stars = Array.isArray(outcomes) && outcomes.length && outcomes.every(isAttackStar) ? outcomes : null;
+            const count = stars ? stars.length : stats?.countedAttacks;
+            const starsTotal = stars ? stars.reduce((sum, value) => sum + value, 0) : stats?.starsTotal;
+            if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(starsTotal) || starsTotal < 0 || starsTotal > 3 * count) return;
+            const previous = wars[mode].get(id);
+            if (previous && (previous.stars || !stars || previous.count !== count || previous.starsTotal !== starsTotal)) return;
+            wars[mode].set(id, { id, time: previous?.time || time, count, starsTotal, stars });
         };
-        for (const mode of ["regular", "cwl"]) {
-            for (const war of recent[mode] || []) add(mode, war.warId, war.endedAt, war.stars);
-        }
+        const addRecent = (playerEntry) => {
+            for (const mode of ["regular", "cwl"]) {
+                for (const war of playerEntry.recentAttacks?.[mode] || []) {
+                    add(mode, war.warId, parseWarTimestampMs(war.endedAt), war.stars);
+                }
+            }
+        };
+        addRecent(entry);
 
-        const rosterPerformance = context && context.rosterWarPerformance;
-        const regularHistory = getRegularWarHistoryByKey(rosterPerformance || performance);
+        const rosterSources = context?.warHistoryRosters || [{
+            warPerformance: context?.rosterWarPerformance || performance,
+            cwlStats: context?.rosterCwlStats,
+        }];
+        const incompleteWars = new Set();
+        for (const roster of rosterSources) {
+            const rosterPerformance = roster.warPerformance;
+            if (rosterPerformance !== performance) addRecent(getWarPerformancePlayerEntry(rosterPerformance, tag));
+            for (const [key, war] of Object.entries(getRegularWarHistoryByKey(rosterPerformance))) {
+                const id = war?.warKey || key;
+                const stats = war?.statsByTag?.[tag];
+                if (war?.incomplete === true) incompleteWars.add(id);
+                if (war?.authoritative !== true || !stats) continue;
+                const time = parseWarTimestampMs(war.moderationTiming?.endTime || war.finalizedAt);
+                add("regular", id, time, readOrderedWarStars(stats), stats);
+            }
+
+            const cwlStats = roster.cwlStats;
+            const finalized = rosterPerformance?.processedCwlWarTags || {};
+            const results = new Map((cwlStats?.byTag?.[tag]?.attackResults || []).map((result) => [result.warId, result]));
+            for (const day of cwlStats?.attackDays || []) {
+                if (toStr(day.state).toLowerCase() !== "warended" || !finalized[day.warTag]) continue;
+                const result = results.get(day.warTag);
+                const stars = day.starsByTag?.[tag] ?? (result?.missed === false ? result.stars : null);
+                add("cwl", day.warTag, parseWarTimestampMs(day.verifiedEndedAt || result?.endedAt), [stars]);
+            }
+            for (const result of results.values()) {
+                if (result.missed === false && finalized[result.warId]) add("cwl", result.warId, parseWarTimestampMs(result.endedAt), [result.stars]);
+            }
+        }
         for (const war of entry.recentRegularWarForm || []) {
-            const stored = regularHistory[war.warKey];
-            if (stored && stored.incomplete === true) continue;
+            const stored = wars.regular.get(war.warKey);
+            if (!stored && incompleteWars.has(war.warKey)) continue;
             const stars = (war.context?.attacks || []).slice().sort((a, b) => a.order - b.order).map((attack) => attack.stars);
-            add("regular", war.warKey, stored?.moderationTiming?.endTime || war.finalizedAt, stars);
+            add("regular", war.warKey, stored?.time || parseWarTimestampMs(war.finalizedAt), stars);
         }
-        for (const [key, war] of Object.entries(getRegularWarHistoryByKey(performance))) {
-            const stats = war?.statsByTag?.[tag];
-            if (war?.authoritative !== true || !stats) continue;
-            add("regular", key, war.moderationTiming?.endTime || war.finalizedAt, readOrderedWarStars(stats));
-        }
-
-        const cwlStats = context && context.rosterCwlStats;
-        const finalizedCwl = (rosterPerformance || performance)?.processedCwlWarTags || {};
-        const results = new Map((cwlStats?.byTag?.[tag]?.attackResults || []).map((result) => [result.warId, result]));
-        for (const day of cwlStats?.attackDays || []) {
-            if (toStr(day.state).toLowerCase() !== "warended" || !finalizedCwl[day.warTag]) continue;
-            const result = results.get(day.warTag);
-            const stars = day.starsByTag?.[tag] ?? (result?.missed === false ? result.stars : null);
-            add("cwl", day.warTag, day.verifiedEndedAt || result?.endedAt, [stars]);
-        }
-        for (const result of results.values()) {
-            if (result.missed === false && finalizedCwl[result.warId]) add("cwl", result.warId, result.endedAt, [result.stars]);
-        }
-
-        const orderedStars = (samples) => samples.sort((a, b) => a.time - b.time || a.id.localeCompare(b.id)).flatMap((war) => war.stars);
+        // Keep a war's total together when the order of its attacks is unknown.
+        const orderedAttacks = (samples) => samples.sort((a, b) => a.time - b.time || a.id.localeCompare(b.id)).flatMap((war) =>
+            war.stars ? war.stars.map((starsTotal) => ({ count: 1, starsTotal })) : [{ count: war.count, starsTotal: war.starsTotal }]);
         return {
-            overall: orderedStars([...wars.regular.values(), ...wars.cwl.values()]),
-            regular: orderedStars([...wars.regular.values()]),
-            cwl: orderedStars([...wars.cwl.values()]),
+            overall: orderedAttacks([...wars.regular.values(), ...wars.cwl.values()]),
+            regular: orderedAttacks([...wars.regular.values()]),
+            cwl: orderedAttacks([...wars.cwl.values()]),
         };
     };
 
     const getProfileStarCountRanges = (stats, attacks) => {
         const observed = [0, 0, 0, 0];
-        attacks.forEach((stars) => observed[stars]++);
+        attacks.forEach(({ count, starsTotal }) => {
+            if (count === 1) observed[starsTotal]++;
+        });
         const stored = [0, 1, 2, 3].map((stars) => toNonNegativeInt(stats.starCounts?.[stars]));
         const resolve = ([zero, one, two, three]) => {
             const remaining = stats.countedAttacks - stats.threeStarCount - zero - one - two;
@@ -2359,6 +2382,7 @@
                         warPerformance: performance,
                         rosterWarPerformance: roster && roster.warPerformance,
                         rosterCwlStats: roster && roster.cwlStats,
+                        warHistoryRosters: performance?.stage === "cutover" ? rosters : null,
                         suggestion: getRosterBenchSuggestionModel(displayRoster)?.byTag[tag],
                         canonicalRole: canonicalEntry ? canonicalEntry.role : "",
                     };
@@ -2428,121 +2452,111 @@
             (bounds.some(([min, max]) => min !== max) ? '<p class="profile-performance__note">Ranges reflect older records with incomplete star breakdowns.</p>' : "");
     };
 
-    const PROFILE_ATTACK_TREND_WINDOW = 5;
-    const PROFILE_ATTACK_TREND_MAX = 10;
+    const PROFILE_ATTACK_TREND_MAX_POINTS = 10;
 
-    const buildProfileAttackTrend = (attacks, range, metric) => {
-        const isAverage = metric === "stars";
-        return attacks.slice(-range).map((stars, index, visible) => {
-            const end = attacks.length - visible.length + index + 1;
-            const sample = attacks.slice(Math.max(0, end - PROFILE_ATTACK_TREND_WINDOW), end);
-            const average = sample.reduce((total, value) => total + (isAverage ? value : Number(value === 3)), 0) / sample.length;
-            return { stars, average, fraction: isAverage ? average / 3 : average };
+    const buildProfileAttackTrend = (attacks) => {
+        const pointCount = Math.min(PROFILE_ATTACK_TREND_MAX_POINTS, attacks.length);
+        const total = attacks.reduce((sum, attack) => sum + attack.count, 0);
+        let index = 0;
+        let plotted = 0;
+        return Array.from({ length: pointCount }, (_, group) => {
+            const first = plotted + 1;
+            const target = (group + 1) * total / pointCount;
+            const limit = attacks.length - (pointCount - group - 1);
+            let stars = 0;
+            // Stop at the nearest group boundary without splitting a war total
+            // or leaving too few records for the remaining points.
+            do {
+                const attack = attacks[index++];
+                plotted += attack.count;
+                stars += attack.starsTotal;
+            } while (index < limit && plotted + attacks[index].count / 2 <= target);
+            return { first, last: plotted, average: stars / (plotted - first + 1) };
         });
     };
 
-    const renderProfileAttackTrend = (attacks, segment) => {
-        if (attacks.length < 2) return '<div class="profile-attack-trend profile-attack-trend--empty"><h3>Recent attack trend</h3><p>At least two recorded attacks are needed to show a trend.</p></div>';
-        const max = Math.min(PROFILE_ATTACK_TREND_MAX, attacks.length);
-        const min = Math.min(PROFILE_ATTACK_TREND_WINDOW, max);
-        const preference = profileState.longTermView.trends[segment];
-        const range = preference ? Math.min(max, Math.max(min, preference.range)) : max;
-        const metric = preference?.metric || "triples";
-        const rangeOptions = Array.from({ length: max - min + 1 }, (_, index) => {
-            const count = min + index;
-            return '<option value="' + count + '"' + (count === range ? " selected" : "") + '>Last ' + count + ' attacks</option>';
+    const renderProfileAttackTrend = (attacks, attacksMade) => {
+        const points = buildProfileAttackTrend(attacks);
+        if (!points.length) {
+            return '<div class="profile-attack-trend profile-attack-trend--empty"><h3>Attack trend</h3><p>No chronological attack records yet.</p></div>';
+        }
+        const label = ({ first, last }) => first === last ? "Attack " + formatNumber(first) : "Attacks " + formatNumber(first) + "–" + formatNumber(last);
+        const plotted = points[points.length - 1].last;
+        const coverage = formatNumber(plotted) + (plotted < attacksMade ? " of " + formatNumber(attacksMade) : "") +
+            " " + pluralize(Math.max(plotted, attacksMade), "attack", "attacks") + " charted";
+        const markers = points.map((point, index) => {
+            const x = points.length === 1 ? 50 : 100 * index / (points.length - 1);
+            const y = 100 * (1 - point.average / 3);
+            const range = label(point);
+            const average = formatFixed(point.average, 2);
+            const active = index === points.length - 1;
+            const description = range + " · " + average + " avg stars";
+            return '<button type="button" class="profile-attack-trend__point" data-attack-point data-range-label="' + escapeAttr(range) +
+                '" data-average="' + escapeAttr(average) + '" style="--x:' + x + '%;--y:' + y + '%" aria-label="' + escapeAttr(description) +
+                '" title="' + escapeAttr(description) + '" aria-pressed="' + active + '" tabindex="' + (active ? 0 : -1) + '"></button>';
         }).join("");
         return [
-            '<div class="profile-attack-trend" data-attack-trend="', segment, '" data-attack-stars="',
-            attacks.slice(-(PROFILE_ATTACK_TREND_MAX + PROFILE_ATTACK_TREND_WINDOW - 1)).join(","), '">',
-            '<div class="profile-attack-trend__head"><div><h3>Recent attack trend</h3><p>Rolling average · up to 5 attacks</p></div>',
-            '<div class="profile-attack-trend__controls"><select data-attack-metric aria-label="Trend metric">',
-            '<option value="triples">3-star rate</option><option value="stars"', metric === "stars" ? " selected" : "", '>Avg stars</option></select>',
-            '<select data-attack-range aria-label="Attacks to show"', max === min ? " disabled" : "", '>', rangeOptions, "</select></div></div>",
-            '<div class="profile-attack-trend__summary" data-attack-trend-summary></div>',
+            '<div class="profile-attack-trend" data-attack-trend>',
+            '<div><h3>Attack trend</h3><p>Avg stars · ', escapeHtml(coverage), '</p></div>',
             '<div class="profile-attack-trend__graph">',
-            '<div class="profile-attack-trend__scale" data-attack-scale aria-hidden="true"></div>',
+            '<div class="profile-attack-trend__scale" aria-hidden="true"><span>3</span><span>2</span><span>1</span><span>0</span></div>',
             '<div class="profile-attack-trend__chart">',
             '<canvas width="640" height="160" aria-hidden="true"></canvas>',
-            '<div data-attack-points class="profile-attack-trend__points" role="group" aria-label="Attacks ordered from oldest to newest"></div>',
-            '</div><div class="profile-attack-trend__axis" aria-hidden="true"><span>Oldest</span><span>Latest</span></div></div>',
-            '<p class="profile-attack-trend__readout" data-attack-trend-readout aria-live="polite"></p></div>',
+            '<div class="profile-attack-trend__points" role="group" aria-label="Average stars by attack group, oldest to newest">', markers, "</div></div>",
+            points.length > 1 ? '<div class="profile-attack-trend__axis" aria-hidden="true"><span>Oldest</span><span>Newest</span></div>' : "",
+            '</div><p class="profile-attack-trend__readout" aria-live="polite"><strong data-attack-average>',
+            escapeHtml(formatFixed(points[points.length - 1].average, 2)), ' ★</strong><span data-attack-group>',
+            escapeHtml(label(points[points.length - 1])), "</span></p></div>",
         ].join("");
     };
 
     const bindProfileAttackTrend = (section) => {
-        const samples = section.dataset.attackStars.split(",").map(Number);
-        const range = section.querySelector("[data-attack-range]");
-        const metric = section.querySelector("[data-attack-metric]");
-        const canvas = section.querySelector("canvas");
-        const scale = section.querySelector("[data-attack-scale]");
-        const summary = section.querySelector("[data-attack-trend-summary]");
-        const markers = section.querySelector("[data-attack-points]");
-        const readout = section.querySelector("[data-attack-trend-readout]");
-
-        const update = () => {
-            const points = buildProfileAttackTrend(samples, Number(range.value), metric.value);
-            const showStars = metric.value === "stars";
-            section.classList.toggle("is-stars", showStars);
-            const format = (value) => showStars ? formatFixed(value, 2) + " ★" : formatPercent(value * 100, 0);
-            const latest = points[points.length - 1].average;
-            const difference = latest - points[0].average;
-            const change = Math.abs(difference) < 1e-6 ? "Flat" :
-                (difference > 0 ? "+" : "−") + (showStars ? formatFixed(Math.abs(difference), 2) + " ★" : formatFixed(Math.abs(difference) * 100, 0) + " pp");
-            summary.innerHTML = '<strong>' + escapeHtml(format(latest)) + '</strong><span>' + escapeHtml(change) + " across this window</span>";
-            scale.innerHTML = (showStars ? ["3", "2", "1", "0"] : ["100%", "75%", "50%", "25%", "0%"])
-                .map((value) => "<span>" + value + "</span>").join("");
-            const x = (index) => index / (points.length - 1);
-            const pointText = (point, index) => "Attack " + (index + 1) + " of " + points.length + " · " + point.stars + " ★ earned · " + format(point.average) + " rolling";
-            markers.innerHTML = points.map((point, index) => '<button type="button" class="profile-attack-trend__point" data-index="' + index +
-                '" style="--x:' + (x(index) * 100) + '%;--y:' + ((1 - point.fraction) * 100) + '%" aria-label="' + escapeAttr(pointText(point, index)) + '"></button>').join("");
-            const buttons = Array.from(markers.children);
-            const select = (index) => {
-                buttons.forEach((button, buttonIndex) => {
-                    button.tabIndex = buttonIndex === index ? 0 : -1;
-                    button.setAttribute("aria-pressed", buttonIndex === index ? "true" : "false");
-                });
-                readout.textContent = pointText(points[index], index);
-            };
-            select(points.length - 1);
-            buttons.forEach((button, index) => {
-                button.addEventListener("click", () => select(index));
-                button.addEventListener("keydown", (event) => {
-                    const offset = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
-                    if (!offset) return;
-                    event.preventDefault();
-                    const next = Math.max(0, Math.min(buttons.length - 1, index + offset));
-                    select(next);
-                    buttons[next].focus();
-                });
+        const buttons = Array.from(section.querySelectorAll("[data-attack-point]"));
+        const average = section.querySelector("[data-attack-average]");
+        const group = section.querySelector("[data-attack-group]");
+        const select = (index) => {
+            buttons.forEach((button, buttonIndex) => {
+                const active = buttonIndex === index;
+                button.tabIndex = active ? 0 : -1;
+                button.setAttribute("aria-pressed", active ? "true" : "false");
             });
+            average.textContent = buttons[index].dataset.average + " ★";
+            group.textContent = buttons[index].dataset.rangeLabel;
+        };
+        buttons.forEach((button, index) => {
+            button.addEventListener("click", () => select(index));
+            button.addEventListener("keydown", (event) => {
+                const offset = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+                if (!offset) return;
+                event.preventDefault();
+                const next = Math.max(0, Math.min(buttons.length - 1, index + offset));
+                select(next);
+                buttons[next].focus();
+            });
+        });
 
-            const ctx = canvas.getContext("2d");
-            if (!ctx) return;
-            const { width, height } = canvas;
-            ctx.clearRect(0, 0, width, height);
-            ctx.beginPath();
-            points.forEach((point, index) => ctx.lineTo(x(index) * width, (1 - point.fraction) * height));
-            ctx.strokeStyle = "#62e3b9";
-            ctx.lineWidth = 4;
-            ctx.lineJoin = "round";
-            ctx.stroke();
-            ctx.lineTo(width, height);
-            ctx.lineTo(0, height);
-            ctx.closePath();
-            const fill = ctx.createLinearGradient(0, 0, 0, height);
-            fill.addColorStop(0, "rgba(98, 227, 185, .23)");
-            fill.addColorStop(1, "rgba(98, 227, 185, .02)");
-            ctx.fillStyle = fill;
-            ctx.fill();
-        };
-        const onChange = () => {
-            profileState.longTermView.trends[section.dataset.attackTrend] = { range: Number(range.value), metric: metric.value };
-            update();
-        };
-        range.addEventListener("change", onChange);
-        metric.addEventListener("change", onChange);
-        update();
+        const canvas = section.querySelector("canvas");
+        const ctx = canvas.getContext("2d");
+        if (!ctx || buttons.length < 2) return;
+        const { width, height } = canvas;
+        ctx.beginPath();
+        buttons.forEach((button) => {
+            const x = parseFloat(button.style.getPropertyValue("--x")) / 100;
+            const y = parseFloat(button.style.getPropertyValue("--y")) / 100;
+            ctx.lineTo(x * width, y * height);
+        });
+        ctx.strokeStyle = "#62e3b9";
+        ctx.lineWidth = 4;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+        ctx.lineTo(width, height);
+        ctx.lineTo(0, height);
+        ctx.closePath();
+        const fill = ctx.createLinearGradient(0, 0, 0, height);
+        fill.addColorStop(0, "rgba(98, 227, 185, .23)");
+        fill.addColorStop(1, "rgba(98, 227, 185, .02)");
+        ctx.fillStyle = fill;
+        ctx.fill();
     };
 
     const renderProfileLongTerm = (longTerm, attacks, notice) => {
@@ -2570,7 +2584,7 @@
                 "</div>",
                 hasMatchups ? '<div class="profile-performance__matchups">' + formatNumber(stats.hitUpCount) + ' up · ' + formatNumber(stats.sameThHitCount) + ' same TH · ' + formatNumber(stats.hitDownCount) + ' down</div>' : "",
                 "</div>",
-                renderProfileAttackTrend(attacks[key], key),
+                renderProfileAttackTrend(attacks[key], stats.attacksMade),
                 "</div>",
             ].join("");
         };
@@ -4678,7 +4692,7 @@
         profileState.activeTag = tag;
         profileState.activeRosterId = toStr(context && context.rosterId).trim();
         profileState.activeContext = context;
-        profileState.longTermView = { segment: "overall", trends: {}, open: true };
+        profileState.longTermView = { segment: "overall", open: true };
         profileState.bodyEl.scrollTop = 0;
         profileState.requestToken++;
         const requestToken = profileState.requestToken;

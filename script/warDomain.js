@@ -1317,6 +1317,7 @@ function rebuildRegularWarAggregatesFromHistory_(warPerformanceRaw, nowIsoRaw) {
 			regular: regularStats,
 			cwl: cwlStats,
 		};
+		if (currentEntry.recentAttacks) rebuiltEntry.recentAttacks = currentEntry.recentAttacks;
 		if (
 			hasWarPerformanceStatsData_(overallFormStats) ||
 			hasWarPerformanceStatsData_(regularFormStats) ||

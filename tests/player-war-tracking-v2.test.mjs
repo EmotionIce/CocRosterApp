@@ -158,6 +158,7 @@ test("finalized histories retain zero-star outcomes, attack order and distinct w
   assert.deepEqual(Array.from(entry.recentAttacks.cwl[0].stars), [3]);
   const legacy = b.createEmptyRosterWarPerformance_();
   b.applyWarSnapshotToLongTermAggregate_(legacy, "cwl", "#CW1", { [tag]: cwlStats }, "2026-10-02T18:00:00.000Z", "settled", "settled", false, null, { endTime: "20261002T170000.000Z" });
+  b.rebuildRegularWarAggregatesFromHistory_(legacy, "2026-10-03T18:00:00.000Z");
   const legacyEntry = b.sanitizeRosterWarPerformance_(legacy).byTag[tag];
   assert.deepEqual(Array.from(legacyEntry.cwl.starCounts), [0, 0, 0, 1]);
   assert.deepEqual(Array.from(legacyEntry.recentAttacks.cwl[0].stars), [3]);
