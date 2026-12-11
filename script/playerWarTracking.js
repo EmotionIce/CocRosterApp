@@ -98,6 +98,7 @@ function addSignedPlayerWarStats_(targetRaw, deltaRaw, signRaw) {
 		const key = keys[i];
 		target[key] = Math.max(0, toNonNegativeInt_(target[key]) + sign * toNonNegativeInt_(delta[key]));
 	}
+	mergeWarStarCounts_(target, delta, sign);
 	return target;
 }
 
@@ -248,7 +249,7 @@ function emitPlayerWarEventCandidate_(candidateRaw) {
 	return !duplicate;
 }
 
-function buildRegularPlayerWarCandidate_(warPerformanceRaw, warKeyRaw, clanTagRaw, rosterIdRaw, formContextByTagRaw) {
+function buildRegularPlayerWarCandidate_(warPerformanceRaw, warKeyRaw, clanTagRaw, rosterIdRaw, formContextByTagRaw, endTimeRaw) {
 	const warPerformance = warPerformanceRaw && typeof warPerformanceRaw === "object" ? warPerformanceRaw : {};
 	const history = sanitizeRegularWarHistoryByKey_(warPerformance.regularWarHistoryByKey);
 	const warKey = String(warKeyRaw || "").trim();
@@ -267,6 +268,7 @@ function buildRegularPlayerWarCandidate_(warPerformanceRaw, warKeyRaw, clanTagRa
 		warKey: warKey,
 		clanTag: clanTagRaw,
 		rosterId: rosterIdRaw,
+		endTime: entry.moderationTiming?.endTime || endTimeRaw,
 		observedAt: entry.lastUpdatedAt || entry.finalizedAt,
 		source: entry.source || "regular-war-history",
 		authoritative: entry.authoritative === true && entry.incomplete !== true,
@@ -309,14 +311,22 @@ function buildCwlPlayerWarCandidate_(statsByTagRaw, warTagRaw, clanTagRaw, roste
 
 function buildPlayerWarCandidateCoreHash_(candidateRaw) {
 	const candidate = candidateRaw && typeof candidateRaw === "object" ? candidateRaw : {};
+	const contributions = {};
+	Object.keys(candidate.contributionsByTag || {}).forEach(function (tag) {
+		const contribution = candidate.contributionsByTag[tag];
+		const stats = Object.assign({}, contribution.stats);
+		delete stats.attackStars;
+		delete stats.starCounts;
+		contributions[tag] = Object.assign({}, contribution, { stats: stats });
+	});
 	return hashPlayerWarValue_({
 		kind: candidate.kind,
 		identifier: candidate.identifier,
 		season: candidate.season,
 		clanTag: candidate.clanTag,
 		startTime: candidate.startTime,
-		endTime: candidate.endTime,
-		contributionsByTag: candidate.contributionsByTag,
+		endTime: candidate.kind === "cwl" ? candidate.endTime : "",
+		contributionsByTag: contributions,
 	});
 }
 
@@ -343,6 +353,13 @@ function comparePlayerWarCandidatePriority_(leftRaw, rightRaw) {
 	if (leftComplete !== rightComplete) return leftComplete > rightComplete ? 1 : -1;
 	if (left.contentHash === right.contentHash) return 0;
 	if (buildPlayerWarCandidateCoreHash_(left) === buildPlayerWarCandidateCoreHash_(right)) {
+		const scoreAttackEvidence = (event) => Object.values(event.contributionsByTag).reduce((total, contribution) => {
+			const stats = contribution.stats;
+			return total + (stats.attackStars || []).length + (stats.starCounts || []).reduce((sum, count) => sum + count, 0);
+		}, event.endTime ? 1 : 0);
+		const leftAttacks = scoreAttackEvidence(left);
+		const rightAttacks = scoreAttackEvidence(right);
+		if (leftAttacks !== rightAttacks) return leftAttacks > rightAttacks ? 1 : -1;
 		const leftEvidence = getPlayerWarFormEvidenceRichness_(left.formEvidence);
 		const rightEvidence = getPlayerWarFormEvidenceRichness_(right.formEvidence);
 		if (leftEvidence !== rightEvidence) return leftEvidence > rightEvidence ? 1 : -1;
@@ -371,6 +388,7 @@ function sanitizePlayerWarPerformanceStore_(storeRaw, optionsRaw) {
 		entry.overall = sanitizePlayerWarStats_(rawEntry.overall);
 		entry.regular = sanitizePlayerWarStats_(rawEntry.regular);
 		entry.cwl = sanitizePlayerWarStats_(rawEntry.cwl);
+		sanitizeWarAttackHistory_(entry, rawEntry.recentAttacks);
 		const form = rawEntry.formStats && typeof rawEntry.formStats === "object" ? rawEntry.formStats : {};
 		entry.formStats = {
 			overall: sanitizePlayerWarStats_(form.overall),
@@ -431,6 +449,11 @@ function applyPlayerWarEventDelta_(storeRaw, eventRaw, signRaw) {
 		const bucket = event.kind === "cwl" ? entry.cwl : entry.regular;
 		addSignedPlayerWarStats_(bucket, contribution.stats, sign);
 		addSignedPlayerWarStats_(entry.overall, contribution.stats, sign);
+		if (sign < 0 || (event.authority.rank >= 300 && event.quality.complete)) {
+			const stats = contribution.stats;
+			const stars = stats.attackStars || (stats.countedAttacks === 1 ? [stats.starsTotal] : []);
+			updateRecentWarAttacks_(entry, event.kind, event.identifier, event.endTime, sign > 0 ? stars : null);
+		}
 		if (contribution.form && hasPlayerWarStats_(contribution.form)) {
 			const formBucket = event.kind === "cwl" ? entry.formStats.cwl : entry.formStats.regular;
 			addSignedPlayerWarStats_(formBucket, contribution.form, sign);
@@ -808,7 +831,9 @@ function subtractMonotonicPlayerWarStats_(currentRaw, previousRaw) {
 		if (currentValue < previousValue) return null;
 		delta[key] = currentValue - previousValue;
 	}
-	return delta;
+	const counts = current.starCounts?.map((count, index) => count - (previous.starCounts?.[index] || 0));
+	if (counts && counts.every((count) => count >= 0)) delta.starCounts = counts;
+	return sanitizePlayerWarStats_(delta);
 }
 
 // Legacy CWL has no contribution ledger. Reconstruct a segment only when two

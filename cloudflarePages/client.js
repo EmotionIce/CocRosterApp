@@ -120,6 +120,7 @@
         activeTag: "",
         activeRosterId: "",
         activeContext: null,
+        longTermView: { segment: "overall", trends: {}, open: true },
         requestToken: 0,
         bodyOverflow: "",
         bodyPaddingRight: "",
@@ -1358,6 +1359,7 @@
             totalDestruction: totalDestruction,
             countedAttacks: countedAttacks,
             threeStarCount: threeStarCount,
+            starCounts: entry.starCounts,
             hitUpCount: hitUpCount,
             sameThHitCount: sameThHitCount,
             hitDownCount: hitDownCount,
@@ -1396,13 +1398,93 @@
             overall: overall,
             regular: regular,
             cwl: cwl,
-            hasAnyHistory: overall.participationCount > 0 || overall.attacksMade > 0 || overall.countedAttacks > 0 || overall.starsTotal > 0,
             meta: {
                 finalizedRegularWarCount: toNonNegativeInt(meta.finalizedRegularWarCount),
                 finalizedCwlWarCount: toNonNegativeInt(meta.finalizedCwlWarCount),
                 lastSuccessfulLongTermFinalizationAt: toStr(meta.lastSuccessfulLongTermFinalizationAt).trim(),
             },
         };
+    };
+
+    const isAttackStar = (value) => Number.isInteger(value) && value >= 0 && value <= 3;
+
+    const readOrderedWarStars = (stats) => {
+        if (Array.isArray(stats.attackStars) && stats.attackStars.length === stats.countedAttacks) return stats.attackStars;
+        const count = stats.countedAttacks;
+        const average = stats.starsTotal / count;
+        // Order is immaterial if every attack earned the same number of stars.
+        const allSame = count === 1 || average === 0 || average === 3 || (average === 2 && stats.threeStarCount === 0);
+        return count > 0 && count <= 4 && allSame && isAttackStar(average) ? Array(count).fill(average) : [];
+    };
+
+    const getProfileWarAttackHistory = (context, tag) => {
+        const performance = context && context.warPerformance;
+        const entry = getWarPerformancePlayerEntry(performance, tag);
+        const recent = entry.recentAttacks || {};
+        const wars = { regular: new Map(), cwl: new Map() };
+        const add = (mode, id, endedAt, stars) => {
+            const time = parseWarTimestampMs(endedAt);
+            if (!id || !time || !Array.isArray(stars) || !stars.length || !stars.every(isAttackStar) || wars[mode].has(id)) return;
+            wars[mode].set(id, { id, time, stars });
+        };
+        for (const mode of ["regular", "cwl"]) {
+            for (const war of recent[mode] || []) add(mode, war.warId, war.endedAt, war.stars);
+        }
+
+        const rosterPerformance = context && context.rosterWarPerformance;
+        const regularHistory = getRegularWarHistoryByKey(rosterPerformance || performance);
+        for (const war of entry.recentRegularWarForm || []) {
+            const stored = regularHistory[war.warKey];
+            if (stored && stored.incomplete === true) continue;
+            const stars = (war.context?.attacks || []).slice().sort((a, b) => a.order - b.order).map((attack) => attack.stars);
+            add("regular", war.warKey, stored?.moderationTiming?.endTime || war.finalizedAt, stars);
+        }
+        for (const [key, war] of Object.entries(getRegularWarHistoryByKey(performance))) {
+            const stats = war?.statsByTag?.[tag];
+            if (war?.authoritative !== true || !stats) continue;
+            add("regular", key, war.moderationTiming?.endTime || war.finalizedAt, readOrderedWarStars(stats));
+        }
+
+        const cwlStats = context && context.rosterCwlStats;
+        const finalizedCwl = (rosterPerformance || performance)?.processedCwlWarTags || {};
+        const results = new Map((cwlStats?.byTag?.[tag]?.attackResults || []).map((result) => [result.warId, result]));
+        for (const day of cwlStats?.attackDays || []) {
+            if (toStr(day.state).toLowerCase() !== "warended" || !finalizedCwl[day.warTag]) continue;
+            const result = results.get(day.warTag);
+            const stars = day.starsByTag?.[tag] ?? (result?.missed === false ? result.stars : null);
+            add("cwl", day.warTag, day.verifiedEndedAt || result?.endedAt, [stars]);
+        }
+        for (const result of results.values()) {
+            if (result.missed === false && finalizedCwl[result.warId]) add("cwl", result.warId, result.endedAt, [result.stars]);
+        }
+
+        const orderedStars = (samples) => samples.sort((a, b) => a.time - b.time || a.id.localeCompare(b.id)).flatMap((war) => war.stars);
+        return {
+            overall: orderedStars([...wars.regular.values(), ...wars.cwl.values()]),
+            regular: orderedStars([...wars.regular.values()]),
+            cwl: orderedStars([...wars.cwl.values()]),
+        };
+    };
+
+    const getProfileStarCountRanges = (stats, attacks) => {
+        const observed = [0, 0, 0, 0];
+        attacks.forEach((stars) => observed[stars]++);
+        const stored = [0, 1, 2, 3].map((stars) => toNonNegativeInt(stats.starCounts?.[stars]));
+        const resolve = ([zero, one, two, three]) => {
+            const remaining = stats.countedAttacks - stats.threeStarCount - zero - one - two;
+            const remainingStars = stats.starsTotal - 3 * stats.threeStarCount - one - 2 * two;
+            const minTwos = Math.max(0, remainingStars - remaining);
+            const maxTwos = Math.floor(remainingStars / 2);
+            if (remaining < 0 || minTwos > maxTwos || three > stats.threeStarCount) return null;
+            return [
+                [one + remainingStars - 2 * maxTwos, one + remainingStars - 2 * minTwos],
+                [two + minTwos, two + maxTwos],
+                [stats.threeStarCount, stats.threeStarCount],
+            ];
+        };
+        // Stored counts and recent outcomes can cover the same attacks. Use
+        // each as a lower bound and infer only what the totals also support.
+        return resolve(stored.map((count, stars) => Math.max(count, observed[stars]))) || resolve(stored) || resolve([0, 0, 0, 0]);
     };
 
     // Return any additive form-specific long-term buckets without changing the raw public stats layer.
@@ -2275,6 +2357,8 @@
                         regularWar: getPlayerRegularWarStats(roster && roster.regularWar, tag, performance),
                         longTerm: getPlayerLongTermWarStats(performance, tag),
                         warPerformance: performance,
+                        rosterWarPerformance: roster && roster.warPerformance,
+                        rosterCwlStats: roster && roster.cwlStats,
                         suggestion: getRosterBenchSuggestionModel(displayRoster)?.byTag[tag],
                         canonicalRole: canonicalEntry ? canonicalEntry.role : "",
                     };
@@ -2311,7 +2395,7 @@
     const renderStatCard = (label, value, options) => {
         const opts = options && typeof options === "object" ? options : {};
         const valueText = toStr(value).trim() || "-";
-        const isEmpty = valueText === "-" || valueText.toLowerCase() === "not set";
+        const isEmpty = valueText === "-" || valueText === "–" || valueText.toLowerCase() === "not set";
         return [
             '<div class="profile-stat-card',
             isEmpty ? " profile-stat-card--empty" : "",
@@ -2322,82 +2406,192 @@
             '<div class="profile-stat-card__value">', escapeHtml(valueText), "</div>",
             opts.subText ? ('<div class="profile-stat-card__sub">' + escapeHtml(opts.subText) + "</div>") : "",
             opts.progress != null ? renderProgress(opts.progress, opts.alert ? "alert" : (opts.success ? "success" : "")) : "",
+            opts.visual || "",
             "</div>",
         ].join("");
     };
 
-    // Render long term stats cards.
-    const renderLongTermStatsCards = (statsRaw, options) => {
-        const stats = statsRaw && typeof statsRaw === "object" ? statsRaw : {};
-        const opts = options && typeof options === "object" ? options : {};
-        const avgStarsLabel = stats.avgStarsPerAttack != null ? (formatFixed(stats.avgStarsPerAttack, 2) + " stars/atk") : "-";
-        const avgDestructionLabel = stats.avgDestructionPerAttack != null ? formatPercent(stats.avgDestructionPerAttack, 0) : "-";
+    const renderProfileStars = (value, length = 3) => '<span class="profile-stars" aria-hidden="true">' +
+        Array.from({ length }, (_, index) => '<span class="profile-stars__star" style="--star-fill:' +
+            (clamp01(value - index) * 100).toFixed(1) + '%">★</span>').join("") + "</span>";
+
+    const renderProfileAttackOutcomes = (bounds) => {
+        if (!bounds) return "";
+        const outcomes = bounds.map(([min, max], index) => {
+            const stars = index + 1;
+            const count = min === max ? formatNumber(min) : formatNumber(min) + "–" + formatNumber(max);
+            const label = count + " " + stars + "-star " + (min === 1 && max === 1 ? "attack" : "attacks");
+            return '<div class="profile-attack-outcomes__item" role="img" aria-label="' + escapeAttr(label) + '" title="' + escapeAttr(label) + '">' +
+                renderProfileStars(stars, stars) + '<strong aria-hidden="true">' + escapeHtml(count) + "</strong></div>";
+        });
+        return '<div class="profile-attack-outcomes" role="group" aria-label="Attack outcomes">' + outcomes.join("") + "</div>" +
+            (bounds.some(([min, max]) => min !== max) ? '<p class="profile-performance__note">Ranges reflect older records with incomplete star breakdowns.</p>' : "");
+    };
+
+    const PROFILE_ATTACK_TREND_WINDOW = 5;
+    const PROFILE_ATTACK_TREND_MAX = 10;
+
+    const buildProfileAttackTrend = (attacks, range, metric) => {
+        const isAverage = metric === "stars";
+        return attacks.slice(-range).map((stars, index, visible) => {
+            const end = attacks.length - visible.length + index + 1;
+            const sample = attacks.slice(Math.max(0, end - PROFILE_ATTACK_TREND_WINDOW), end);
+            const average = sample.reduce((total, value) => total + (isAverage ? value : Number(value === 3)), 0) / sample.length;
+            return { stars, average, fraction: isAverage ? average / 3 : average };
+        });
+    };
+
+    const renderProfileAttackTrend = (attacks, segment) => {
+        if (attacks.length < 2) return '<div class="profile-attack-trend profile-attack-trend--empty"><h3>Recent attack trend</h3><p>At least two recorded attacks are needed to show a trend.</p></div>';
+        const max = Math.min(PROFILE_ATTACK_TREND_MAX, attacks.length);
+        const min = Math.min(PROFILE_ATTACK_TREND_WINDOW, max);
+        const preference = profileState.longTermView.trends[segment];
+        const range = preference ? Math.min(max, Math.max(min, preference.range)) : max;
+        const metric = preference?.metric || "triples";
+        const rangeOptions = Array.from({ length: max - min + 1 }, (_, index) => {
+            const count = min + index;
+            return '<option value="' + count + '"' + (count === range ? " selected" : "") + '>Last ' + count + ' attacks</option>';
+        }).join("");
         return [
-            renderStatCard("Participations", formatNumber(opts.participationsValue), { subText: toStr(opts.participationsSubText).trim() || "" }),
-            renderStatCard("Attacks made", formatNumber(stats.attacksMade)),
-            renderStatCard("Missed attacks", formatNumber(stats.missedAttacks), { alert: stats.missedAttacks > 0 }),
-            renderStatCard("Stars total", formatNumber(stats.starsTotal)),
-            renderStatCard("Counted attacks", formatNumber(stats.countedAttacks)),
-            renderStatCard("Avg stars per attack", avgStarsLabel),
-            renderStatCard("Total destruction", formatNumber(stats.totalDestruction)),
-            renderStatCard("Avg destruction per attack", avgDestructionLabel, { progress: stats.avgDestructionPerAttack != null ? (Number(stats.avgDestructionPerAttack) / 100) : null }),
-            renderStatCard("Three-star attacks", formatNumber(stats.threeStarCount)),
-            renderStatCard("Hit up", formatNumber(stats.hitUpCount)),
-            renderStatCard("Same TH hits", formatNumber(stats.sameThHitCount)),
-            renderStatCard("Hit down", formatNumber(stats.hitDownCount)),
+            '<div class="profile-attack-trend" data-attack-trend="', segment, '" data-attack-stars="',
+            attacks.slice(-(PROFILE_ATTACK_TREND_MAX + PROFILE_ATTACK_TREND_WINDOW - 1)).join(","), '">',
+            '<div class="profile-attack-trend__head"><div><h3>Recent attack trend</h3><p>Rolling average · up to 5 attacks</p></div>',
+            '<div class="profile-attack-trend__controls"><select data-attack-metric aria-label="Trend metric">',
+            '<option value="triples">3-star rate</option><option value="stars"', metric === "stars" ? " selected" : "", '>Avg stars</option></select>',
+            '<select data-attack-range aria-label="Attacks to show"', max === min ? " disabled" : "", '>', rangeOptions, "</select></div></div>",
+            '<div class="profile-attack-trend__summary" data-attack-trend-summary></div>',
+            '<div class="profile-attack-trend__graph">',
+            '<div class="profile-attack-trend__scale" data-attack-scale aria-hidden="true"></div>',
+            '<div class="profile-attack-trend__chart">',
+            '<canvas width="640" height="160" aria-hidden="true"></canvas>',
+            '<div data-attack-points class="profile-attack-trend__points" role="group" aria-label="Attacks ordered from oldest to newest"></div>',
+            '</div><div class="profile-attack-trend__axis" aria-hidden="true"><span>Oldest</span><span>Latest</span></div></div>',
+            '<p class="profile-attack-trend__readout" data-attack-trend-readout aria-live="polite"></p></div>',
         ].join("");
     };
 
-    // Render meta card.
-    const renderMetaCard = (label, value, options) => {
-        const opts = options && typeof options === "object" ? options : {};
-        const valueText = toStr(value).trim();
-        const displayValue = valueText || toStr(opts.emptyText).trim() || "Not set";
-        const isEmpty = !valueText || valueText === "-" || valueText.toLowerCase() === "not set";
-        return [
-            '<div class="profile-meta-card',
-            isEmpty ? " profile-meta-card--empty" : "",
-            opts.alert ? " profile-meta-card--alert" : "",
-            '">',
-            '<div class="profile-meta-card__label">', escapeHtml(label), "</div>",
-            '<div class="profile-meta-card__value">', escapeHtml(displayValue), "</div>",
-            opts.subText ? ('<div class="profile-meta-card__sub">' + escapeHtml(opts.subText) + "</div>") : "",
+    const bindProfileAttackTrend = (section) => {
+        const samples = section.dataset.attackStars.split(",").map(Number);
+        const range = section.querySelector("[data-attack-range]");
+        const metric = section.querySelector("[data-attack-metric]");
+        const canvas = section.querySelector("canvas");
+        const scale = section.querySelector("[data-attack-scale]");
+        const summary = section.querySelector("[data-attack-trend-summary]");
+        const markers = section.querySelector("[data-attack-points]");
+        const readout = section.querySelector("[data-attack-trend-readout]");
+
+        const update = () => {
+            const points = buildProfileAttackTrend(samples, Number(range.value), metric.value);
+            const showStars = metric.value === "stars";
+            section.classList.toggle("is-stars", showStars);
+            const format = (value) => showStars ? formatFixed(value, 2) + " ★" : formatPercent(value * 100, 0);
+            const latest = points[points.length - 1].average;
+            const difference = latest - points[0].average;
+            const change = Math.abs(difference) < 1e-6 ? "Flat" :
+                (difference > 0 ? "+" : "−") + (showStars ? formatFixed(Math.abs(difference), 2) + " ★" : formatFixed(Math.abs(difference) * 100, 0) + " pp");
+            summary.innerHTML = '<strong>' + escapeHtml(format(latest)) + '</strong><span>' + escapeHtml(change) + " across this window</span>";
+            scale.innerHTML = (showStars ? ["3", "2", "1", "0"] : ["100%", "75%", "50%", "25%", "0%"])
+                .map((value) => "<span>" + value + "</span>").join("");
+            const x = (index) => index / (points.length - 1);
+            const pointText = (point, index) => "Attack " + (index + 1) + " of " + points.length + " · " + point.stars + " ★ earned · " + format(point.average) + " rolling";
+            markers.innerHTML = points.map((point, index) => '<button type="button" class="profile-attack-trend__point" data-index="' + index +
+                '" style="--x:' + (x(index) * 100) + '%;--y:' + ((1 - point.fraction) * 100) + '%" aria-label="' + escapeAttr(pointText(point, index)) + '"></button>').join("");
+            const buttons = Array.from(markers.children);
+            const select = (index) => {
+                buttons.forEach((button, buttonIndex) => {
+                    button.tabIndex = buttonIndex === index ? 0 : -1;
+                    button.setAttribute("aria-pressed", buttonIndex === index ? "true" : "false");
+                });
+                readout.textContent = pointText(points[index], index);
+            };
+            select(points.length - 1);
+            buttons.forEach((button, index) => {
+                button.addEventListener("click", () => select(index));
+                button.addEventListener("keydown", (event) => {
+                    const offset = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
+                    if (!offset) return;
+                    event.preventDefault();
+                    const next = Math.max(0, Math.min(buttons.length - 1, index + offset));
+                    select(next);
+                    buttons[next].focus();
+                });
+            });
+
+            const ctx = canvas.getContext("2d");
+            if (!ctx) return;
+            const { width, height } = canvas;
+            ctx.clearRect(0, 0, width, height);
+            ctx.beginPath();
+            points.forEach((point, index) => ctx.lineTo(x(index) * width, (1 - point.fraction) * height));
+            ctx.strokeStyle = "#62e3b9";
+            ctx.lineWidth = 4;
+            ctx.lineJoin = "round";
+            ctx.stroke();
+            ctx.lineTo(width, height);
+            ctx.lineTo(0, height);
+            ctx.closePath();
+            const fill = ctx.createLinearGradient(0, 0, 0, height);
+            fill.addColorStop(0, "rgba(98, 227, 185, .23)");
+            fill.addColorStop(1, "rgba(98, 227, 185, .02)");
+            ctx.fillStyle = fill;
+            ctx.fill();
+        };
+        const onChange = () => {
+            profileState.longTermView.trends[section.dataset.attackTrend] = { range: Number(range.value), metric: metric.value };
+            update();
+        };
+        range.addEventListener("change", onChange);
+        metric.addEventListener("change", onChange);
+        update();
+    };
+
+    const renderProfileLongTerm = (longTerm, attacks, notice) => {
+        const segments = [["overall", "Overall"], ["regular", "Regular"], ["cwl", "CWL"]];
+        const hasHistory = (stats) => stats.participationCount > 0 || stats.countedAttacks > 0 || stats.attacksMade > 0 || stats.missedAttacks > 0;
+        const renderPanel = (key) => {
+            const stats = longTerm[key];
+            if (!hasHistory(stats)) return '<div class="profile-empty">No finalized ' + (key === "regular" ? "regular " : key === "cwl" ? "CWL " : "") + 'war history yet.</div>';
+            const hasMatchups = stats.hitUpCount + stats.sameThHitCount + stats.hitDownCount > 0;
+            return [
+                '<div class="profile-performance">',
+                '<div class="profile-performance__stats">',
+                '<div class="profile-performance__averages">',
+                renderStatCard("Avg stars", stats.avgStarsPerAttack == null ? "–" : formatFixed(stats.avgStarsPerAttack, 2), {
+                    visual: renderProfileStars(stats.avgStarsPerAttack || 0),
+                }),
+                renderStatCard("Avg destruction", stats.avgDestructionPerAttack == null ? "–" : formatPercent(stats.avgDestructionPerAttack, 0), {
+                    progress: (stats.avgDestructionPerAttack || 0) / 100,
+                }),
+                "</div>",
+                stats.countedAttacks > 0 ? renderProfileAttackOutcomes(getProfileStarCountRanges(stats, attacks[key])) : "",
+                '<div class="profile-performance__totals">',
+                '<span><strong>', formatNumber(stats.attacksMade), '</strong> attacks made</span>',
+                '<span', stats.missedAttacks ? ' class="profile-performance__missed"' : "", '><strong>', formatNumber(stats.missedAttacks), '</strong> missed</span>',
+                "</div>",
+                hasMatchups ? '<div class="profile-performance__matchups">' + formatNumber(stats.hitUpCount) + ' up · ' + formatNumber(stats.sameThHitCount) + ' same TH · ' + formatNumber(stats.hitDownCount) + ' down</div>' : "",
+                "</div>",
+                renderProfileAttackTrend(attacks[key], key),
+                "</div>",
+            ].join("");
+        };
+        const active = profileState.longTermView.segment;
+        const history = segments.some(([key]) => hasHistory(longTerm[key]));
+        const body = history ? [
+            '<div class="profile-longterm" data-longterm-segmented="1" data-longterm-default="', active, '">',
+            '<div class="profile-longterm__controls" role="group" aria-label="War type">',
+            segments.map(([key, title]) => '<button type="button" class="profile-longterm__toggle' + (key === active ? " is-active" : "") +
+                '" data-longterm-segment="' + key + '" aria-pressed="' + (key === active) + '">' + title + "</button>").join(""),
             "</div>",
-        ].join("");
-    };
-
-    // Render summary item.
-    const renderSummaryItem = (label, value, options) => {
-        const opts = options && typeof options === "object" ? options : {};
-        const valueText = toStr(value).trim();
-        const displayValue = valueText || toStr(opts.emptyText).trim() || "-";
-        return [
-            '<span class="profile-summary-item',
-            opts.tone ? (" profile-summary-item--" + opts.tone) : "",
-            !valueText ? " is-empty" : "",
-            '">',
-            '<span class="profile-summary-item__label">', escapeHtml(label), "</span>",
-            '<span class="profile-summary-item__value">', escapeHtml(displayValue), "</span>",
-            opts.subText ? ('<span class="profile-summary-item__sub">' + escapeHtml(opts.subText) + "</span>") : "",
-            "</span>",
-        ].join("");
-    };
-
-    // Render hero snapshot item.
-    const renderHeroSnapshotItem = (label, value, options) => {
-        const opts = options && typeof options === "object" ? options : {};
-        const valueText = toStr(value).trim();
-        const displayValue = valueText || toStr(opts.emptyText).trim() || "-";
-        return [
-            '<div class="profile-hero-snapshot__item',
-            opts.tone ? (" profile-hero-snapshot__item--" + opts.tone) : "",
-            !valueText ? " is-empty" : "",
-            '">',
-            '<div class="profile-hero-snapshot__label">', escapeHtml(label), "</div>",
-            '<div class="profile-hero-snapshot__value">', escapeHtml(displayValue), "</div>",
-            opts.subText ? ('<div class="profile-hero-snapshot__sub">' + escapeHtml(opts.subText) + "</div>") : "",
+            segments.map(([key]) => '<div class="profile-longterm__panel' + (key === active ? " is-active" : "") +
+                '" data-longterm-panel="' + key + '"' + (key === active ? "" : " hidden") + ">" + renderPanel(key) + "</div>").join(""),
             "</div>",
-        ].join("");
+        ].join("") : '<div class="profile-empty">No finalized war history yet.</div>';
+        return renderDisclosureSection({
+            title: "Long-term performance",
+            bodyHtml: body + (notice || ""),
+            open: profileState.longTermView.open,
+            sectionClass: "profile-disclosure--performance",
+        });
     };
 
     // Render a profile notice fragment.
@@ -3099,6 +3293,7 @@
             const key = toStr(keyRaw).trim().toLowerCase();
             if (!key || !panelByKey[key]) return;
             activeKey = key;
+            profileState.longTermView.segment = key;
             for (let i = 0; i < buttons.length; i++) {
                 const button = buttons[i];
                 const buttonKey = toStr(button.dataset && button.dataset.longtermSegment).trim().toLowerCase();
@@ -3248,34 +3443,9 @@
         });
     };
 
-    // Render profile loading screen.
-    const renderProfileLoadingScreen = (context, displayName, tag, placementLabel) => {
-        const rosterTitle = toStr(context && context.rosterTitle).trim();
-        return [
-            '<section class="profile-loading-screen" aria-live="polite" aria-busy="true">',
-            '<div class="profile-loading-screen__pulse" aria-hidden="true"></div>',
-            '<div class="profile-loading-screen__title">Loading player profile</div>',
-            '<div class="profile-loading-screen__subtitle">Fetching official Clash data for this player.</div>',
-            '<div class="profile-loading-screen__meta">',
-            displayName ? ('<span class="profile-loading-screen__chip">' + escapeHtml(displayName) + "</span>") : "",
-            tag ? ('<span class="profile-loading-screen__chip">' + escapeHtml(tag) + "</span>") : "",
-            rosterTitle ? ('<span class="profile-loading-screen__chip">' + escapeHtml(rosterTitle) + "</span>") : "",
-            placementLabel !== "-" ? ('<span class="profile-loading-screen__chip">' + escapeHtml(placementLabel) + "</span>") : "",
-            "</div>",
-            '<div class="profile-loading-grid">',
-            '<div class="profile-skeleton profile-skeleton--card"></div>',
-            '<div class="profile-skeleton profile-skeleton--card"></div>',
-            '<div class="profile-skeleton profile-skeleton--card"></div>',
-            '<div class="profile-skeleton profile-skeleton--card"></div>',
-            "</div>",
-            "</section>",
-        ].join("");
-    };
-
     // Render disclosure section.
     const renderDisclosureSection = (options) => {
         const opts = options && typeof options === "object" ? options : {};
-        const summaryItems = Array.isArray(opts.summaryItems) ? opts.summaryItems.filter(Boolean).join("") : "";
         const isOpen = !!opts.open;
         const bodyHtml = opts.bodyHtml || '<div class="profile-empty">No details available.</div>';
         const sectionClass = toStr(opts.sectionClass).replace(/[^a-z0-9 _-]/gi, "").trim();
@@ -3284,15 +3454,11 @@
             '<button type="button" class="profile-disclosure__summary" data-profile-section-toggle="1" aria-expanded="', isOpen ? "true" : "false", '">',
             '<span class="profile-disclosure__summary-head">',
             '<span class="profile-disclosure__summary-copy">',
-            opts.source ? ('<span class="profile-disclosure__eyebrow">' + escapeHtml(opts.source) + "</span>") : "",
-            '<span class="profile-disclosure__title-row"><span class="profile-disclosure__title">' + escapeHtml(opts.title || "") + '</span>' +
-            (opts.badge ? ('<span class="profile-disclosure__badge">' + escapeHtml(opts.badge) + "</span>") : "") +
-            "</span>",
+            '<span class="profile-disclosure__title">', escapeHtml(opts.title || ""), "</span>",
             opts.subtitle ? ('<span class="profile-disclosure__subtitle">' + escapeHtml(opts.subtitle) + "</span>") : "",
             "</span>",
             '<span class="profile-disclosure__toggle" aria-hidden="true"></span>',
             "</span>",
-            summaryItems ? ('<span class="profile-disclosure__preview">' + summaryItems + "</span>") : "",
             "</button>",
             '<div class="profile-disclosure__body" aria-hidden="', isOpen ? "false" : "true", '">', bodyHtml, "</div>",
             "</section>",
@@ -3946,32 +4112,6 @@
         return resolveLocalLeagueMeta(descriptor && descriptor.name, descriptor && descriptor.family, "");
     };
 
-    // Swap this generated palette helper for local TH asset mapping later if desired.
-    const getTownHallPalette = (levelRaw) => {
-        const level = toNonNegativeInt(levelRaw);
-        if (level >= 17) return { accent: "#f59e0b", accentStrong: "#fb7185", shadow: "rgba(245,158,11,.28)" };
-        if (level >= 15) return { accent: "#22c55e", accentStrong: "#38bdf8", shadow: "rgba(34,197,94,.24)" };
-        if (level >= 13) return { accent: "#a78bfa", accentStrong: "#60a5fa", shadow: "rgba(167,139,250,.24)" };
-        if (level >= 10) return { accent: "#f97316", accentStrong: "#facc15", shadow: "rgba(249,115,22,.24)" };
-        return { accent: "#60a5fa", accentStrong: "#38bdf8", shadow: "rgba(59,130,246,.24)" };
-    };
-
-    // Render town hall badge.
-    const renderTownHallBadge = (levelRaw, weaponLevelRaw) => {
-        const level = toNonNegativeInt(levelRaw);
-        const iconUrl = getTownHallIconUrl(level);
-        const palette = getTownHallPalette(level);
-        const weaponLevel = toNonNegativeInt(weaponLevelRaw);
-        return [
-            '<div class="profile-th-badge" style="--th-accent:', palette.accent, ";--th-accent-strong:", palette.accentStrong, ";--th-shadow:", palette.shadow, ';">',
-            iconUrl
-                ? ('<div class="profile-th-badge__asset-wrap"><img class="profile-th-badge__asset" src="' + escapeAttr(iconUrl) + '" alt="Town Hall ' + escapeAttr(String(level)) + '"></div>')
-                : ('<div class="profile-th-badge__shield"><div class="profile-th-badge__label">TH</div><div class="profile-th-badge__level">' + escapeHtml(level > 0 ? String(level) : "?") + "</div></div>"),
-            weaponLevel > 0 ? ('<div class="profile-th-badge__weapon">Weapon ' + escapeHtml(String(weaponLevel)) + "</div>") : "",
-            "</div>",
-        ].join("");
-    };
-
     // Sort army items.
     const sortArmyItems = (itemsRaw, type, village) => {
         const list = Array.isArray(itemsRaw) ? itemsRaw.slice() : [];
@@ -3994,576 +4134,214 @@
         });
     };
 
+    const renderProfileDetailList = (items) => {
+        const rows = items.filter(([, value]) => value !== "" && value != null);
+        if (!rows.length) return "";
+        return '<dl class="profile-detail-list">' + rows.map(([label, value]) =>
+            '<div><dt>' + escapeHtml(label) + '</dt><dd>' + escapeHtml(value) + '</dd></div>').join("") + "</dl>";
+    };
+
+    const formatProfileCount = (value) => value == null || value === "" || !Number.isFinite(Number(value)) ? "" : formatNumber(value);
+
+    const renderProfileVillage = (player, village) => {
+        const builder = village === "builderBase";
+        const filterVillage = (items) => (Array.isArray(items) ? items : []).filter((item) => {
+            if (!item) return false;
+            const key = toStr(item.village).toLowerCase();
+            return builder ? key.includes("builder") : !key || key.includes("home");
+        });
+        const groups = [
+            ["Heroes", sortArmyItems(filterVillage(player.heroes), "heroes", village)],
+            ["Troops", sortArmyItems(filterVillage(player.troops), "troops", village)],
+            ["Spells", builder ? [] : sortArmyItems(filterVillage(player.spells), "spells", village)],
+        ];
+        const builderStats = builder ? renderProfileDetailList([
+            ["Builder Hall", player.builderHallLevel > 0 ? "BH" + player.builderHallLevel : ""],
+            ["Trophies", formatProfileCount(player.versusTrophies)],
+            ["Best trophies", formatProfileCount(player.bestVersusTrophies)],
+            ["Wins", formatProfileCount(player.versusBattleWins)],
+        ]) : "";
+        const units = groups.filter(([, items]) => items.length).map(([title, items]) => {
+            const rows = items.map((item) => {
+                const level = toNonNegativeInt(item.level);
+                const max = toNonNegativeInt(item.maxLevel);
+                return '<div class="profile-unit-row"><div class="profile-unit-row__top"><div class="profile-unit-row__name">' + escapeHtml(item.name) +
+                    '</div><div class="profile-unit-row__level">' + formatNumber(level) + (max > 0 ? "/" + formatNumber(max) : "") + '</div></div>' +
+                    (item.superTroopIsActive ? renderChip("Boosted", "profile-chip--success") : "") +
+                    (max > 0 ? renderProgress(level / max, level >= max ? "success" : "") : "") + "</div>";
+            }).join("");
+            return '<details class="profile-village-group"' + (!builder && title === "Heroes" ? " open" : "") + '><summary>' +
+                '<span class="profile-village-group__title">' + title + '</span><span class="profile-village-group__count">' + formatNumber(items.length) +
+                '</span></summary><div class="profile-unit-list profile-unit-list--dense">' + rows + "</div></details>";
+        }).join("");
+        return builderStats || units ? '<div class="profile-village-card"><h3 class="profile-village-card__title">' +
+            (builder ? "Builder Base" : "Home Village") + "</h3>" + builderStats + units + "</div>" : "";
+    };
+
+    const renderProfileAccountSections = (player, tag) => {
+        const stats = [
+            ["Battle record", [
+                ["Trophies", formatProfileCount(player.trophies)],
+                ["Best trophies", formatProfileCount(player.bestTrophies)],
+                ["Career war stars", formatProfileCount(player.warStars)],
+                ["Attack wins", formatProfileCount(player.attackWins)],
+                ["Defense wins", formatProfileCount(player.defenseWins)],
+                ["XP level", formatProfileCount(player.expLevel)],
+            ]],
+            ["Clan contributions", [
+                ["Troops donated", formatProfileCount(player.donations)],
+                ["Troops received", formatProfileCount(player.donationsReceived)],
+                ["Capital gold contributed", formatProfileCount(player.clanCapitalContributions)],
+            ]],
+        ].map(([title, items]) => {
+            const list = renderProfileDetailList(items);
+            return list ? '<div class="profile-subsection"><h3 class="profile-subsection__title">' + title + "</h3>" + list + "</div>" : "";
+        }).join("");
+        const villages = renderProfileVillage(player, "homeVillage") + renderProfileVillage(player, "builderBase");
+        const labels = (Array.isArray(player.labels) ? player.labels : []).filter(Boolean).map((label) => {
+            const icon = label.iconUrls && (label.iconUrls.small || label.iconUrls.medium);
+            return '<span class="profile-label-chip">' + (icon ? '<img class="profile-label-chip__icon" alt="" loading="lazy" src="' + escapeAttr(icon) + '">' : "") +
+                escapeHtml(label.name) + "</span>";
+        }).join("");
+        const achievements = (Array.isArray(player.achievements) ? player.achievements : []).filter(Boolean).map((item) => {
+            const value = formatProfileCount(item.value);
+            const target = formatProfileCount(item.target);
+            const stars = toNonNegativeInt(item.stars);
+            return '<div class="profile-achievement-row"><div class="profile-achievement-row__top"><div class="profile-achievement-row__name">' +
+                escapeHtml(item.name) + '</div><span aria-label="' + stars + ' of 3 stars">' + renderProfileStars(stars) + '</span></div>' +
+                '<div class="profile-achievement-row__meta">' + escapeHtml([target ? value + " / " + target : value, titleCase(item.village)].filter(Boolean).join(" · ")) +
+                "</div>" + (item.target > 0 ? renderProgress(Number(item.value) / Number(item.target), item.value >= item.target ? "success" : "") : "") + "</div>";
+        }).join("");
+        const house = player.playerHouse && typeof player.playerHouse === "object" ? player.playerHouse : {};
+        const houseItems = Object.entries(house).filter(([key, value]) => key !== "elements" && typeof value !== "object")
+            .map(([key, value]) => [titleCase(key), value]);
+        if (Array.isArray(house.elements)) {
+            for (const item of house.elements.filter(Boolean)) houseItems.push([titleCase(item.type || "Element"), item.name ?? item.id]);
+        }
+        const houseDetails = renderProfileDetailList(houseItems);
+        return [
+            stats ? renderDisclosureSection({ title: "Account stats", bodyHtml: '<div class="profile-section-grid profile-section-grid--two">' + stats + "</div>" }) : "",
+            villages ? renderDisclosureSection({ title: "Village progress", bodyHtml: '<div class="profile-village-grid">' + villages + "</div>" }) : "",
+            renderLegendsJourneySection(player, tag),
+            labels || houseDetails ? renderDisclosureSection({
+                title: "Labels & Player House",
+                bodyHtml: (labels ? '<div class="profile-label-list">' + labels + "</div>" : "") + houseDetails,
+            }) : "",
+            achievements ? renderDisclosureSection({
+                title: "Achievements",
+                bodyHtml: '<div class="profile-achievement-list">' + achievements + "</div>",
+            }) : "",
+        ].join("");
+    };
+
+    const renderProfileCurrentWar = (context, tag, trackingMode, regularWar, cwl) => {
+        if (trackingMode === "regularWar") {
+            const current = regularWar.current;
+            if (!current.inWar && !current.attacksUsed && !current.missedAttacks) return "";
+            return renderDisclosureSection({
+                title: "Current war",
+                bodyHtml: '<div class="profile-current-war">' +
+                    renderStatCard("Attacks used", formatNumber(current.attacksUsed) + " / " + formatNumber(current.attacksAllowed)) +
+                    renderStatCard("Stars earned", formatNumber(current.starsTotal)) +
+                    renderStatCard("Avg destruction", current.avgDestruction == null ? "–" : formatPercent(current.avgDestruction, 0), {
+                        progress: current.avgDestruction == null ? null : current.avgDestruction / 100,
+                    }) +
+                    (current.missedAttacks ? renderStatCard("Missed attacks", formatNumber(current.missedAttacks), { alert: true }) : "") +
+                    "</div>",
+            });
+        }
+        const showDays = context?.rosterCwlStats?.attackDays?.length > 0;
+        if (context?.role === "clan" || (!showDays && !cwl.resolvedWarDays && !cwl.currentWarAttackPending)) return "";
+        return renderDisclosureSection({
+            title: "Current CWL",
+            subtitle: cwl.season,
+            bodyHtml: (showDays ? '<div class="profile-cwl-days" data-profile-cwl-days></div>' : "") + '<div class="profile-current-war">' +
+                renderStatCard("Season stars", formatNumber(cwl.starsTotal) + " / " + formatNumber(cwl.possibleStars), { progress: cwl.starsPerf }) +
+                renderStatCard("Attacks made", formatNumber(cwl.attacksMade)) +
+                renderStatCard("Avg destruction", cwl.avgDestruction == null ? "–" : formatPercent(cwl.avgDestruction, 0), {
+                    progress: cwl.avgDestruction == null ? null : cwl.avgDestruction / 100,
+                }) +
+                (cwl.missedAttacks ? renderStatCard("Missed attacks", formatNumber(cwl.missedAttacks), { alert: true }) : "") +
+                "</div>",
+        });
+    };
+
     // Render profile content.
-    const renderProfileContent = (ctx, response, mode, errorText) => {
-        const context = ctx && typeof ctx === "object" ? ctx : null;
-        const player = response && response.player && typeof response.player === "object" ? response.player : {};
-        const localPlayer = context && context.player ? context.player : {};
-        const tag = normalizeClanTag((response && response.tag) || player.tag || localPlayer.tag);
-        const displayName = toStr(localPlayer.name).trim() || toStr(player.name).trim() || "Player profile";
-        const trackingMode = context && context.trackingMode === "regularWar" ? "regularWar" : "cwl";
-        const role = toStr(context && context.role).trim().toLowerCase();
-        const cwl = context && context.cwl ? context.cwl : getPlayerCwlStats(null, tag);
-        const regularWar = context && context.regularWar ? context.regularWar : getPlayerRegularWarStats(null, tag, context && context.warPerformance);
-        const longTerm = context && context.longTerm ? context.longTerm : getPlayerLongTermWarStats(context && context.warPerformance, tag);
-        const townHallLevel = player.townHallLevel != null ? player.townHallLevel : localPlayer.th;
-        const builderHall = toNonNegativeInt(player.builderHallLevel);
-        const clanName = toStr(player.clan && player.clan.name).trim();
-        const clanTag = normalizeClanTag(player.clan && player.clan.tag);
-        const leagueBadge = getHomeLeagueBadgeMeta(player);
-        const leagueName = leagueBadge && leagueBadge.name ? leagueBadge.name : "";
-        const roleRaw = formatRole(player.role);
-        const roleLabel = roleRaw || "Member";
-        const publicFormScore = buildPlayerPublicFormScore(trackingMode, cwl, longTerm, context && context.warPerformance, tag);
-        const liveStatusMeta = role === "clan" ? { text: "In clan only", tone: "neutral" }
-            : buildProfileTopbarLiveStatusMeta(trackingMode, role, regularWar, cwl);
-        const placementLabel = buildPlacementLabel(context);
-        const suggestion = placementLabel !== "-" && context && context.suggestion;
-        const hasStoredTh = localPlayer.th !== "" && localPlayer.th != null;
-        const localStoredThLabel = hasStoredTh ? ("TH" + localPlayer.th) : "Not set";
-        const discordLabel = getDisplayDiscordUsernameForPlayer(localPlayer, lastRenderedData) || "Not set";
-        const localNotes = context && Array.isArray(localPlayer.notes) ? localPlayer.notes : [];
-        const rosterName = toStr(context && context.rosterTitle).trim() || "-";
-        const cwlStarsLabel = cwl.possibleStars > 0 ? (formatNumber(cwl.starsTotal) + " / " + formatNumber(cwl.possibleStars)) : "-";
-        const cwlAvgDestructionLabel = cwl.avgDestruction != null ? formatPercent(cwl.avgDestruction, 0) : "-";
-        const cwlAttacksLabel = cwl.resolvedWarDays > 0
-            ? (formatNumber(cwl.attacksMade) + " / " + formatNumber(cwl.resolvedWarDays) + " days")
-            : (cwl.attacksMade > 0 ? (formatNumber(cwl.attacksMade) + " attacks") : "-");
-        const regularCurrentAttacksLabel = formatNumber(regularWar.current.attacksUsed) + " / " + formatNumber(regularWar.current.attacksAllowed);
-        const regularCurrentRemainingLabel = formatNumber(regularWar.current.attacksRemaining);
-        const regularCurrentStarsLabel = formatNumber(regularWar.current.starsTotal);
-        const regularCurrentAvgDestructionLabel = regularWar.current.avgDestruction != null ? formatPercent(regularWar.current.avgDestruction, 0) : "-";
-        const storedThMismatch = hasStoredTh
-            && toNonNegativeInt(localPlayer.th) > 0
-            && toNonNegativeInt(localPlayer.th) !== toNonNegativeInt(townHallLevel);
-        const officialNameDiffers = toStr(player.name).trim() && toStr(player.name).trim() !== toStr(localPlayer.name).trim();
+    const renderProfileContent = (context, response, mode, errorText) => {
+        const player = response?.player || {};
+        const localPlayer = context?.player || {};
+        const tag = normalizeClanTag(response?.tag || player.tag || localPlayer.tag);
+        const localName = toStr(localPlayer.name).trim();
+        const officialName = toStr(player.name).trim();
+        const trackingMode = context?.trackingMode === "regularWar" ? "regularWar" : "cwl";
+        const role = toStr(context?.role).trim().toLowerCase();
+        const cwl = context?.cwl || getPlayerCwlStats(null, tag);
+        const regularWar = context?.regularWar || getPlayerRegularWarStats(null, tag, context?.warPerformance);
+        const longTerm = context?.longTerm || getPlayerLongTermWarStats(context?.warPerformance, tag);
+        const townHallLevel = player.townHallLevel ?? localPlayer.th;
+        const placement = buildPlacementLabel(context);
+        const suggestion = placement !== "-" && context?.suggestion;
 
         requestLeagueIcon(player);
         renderProfileModalTopbar({
-            name: displayName,
-            tag: tag,
-            townHallLevel: townHallLevel,
-            leagueBadge: leagueBadge,
-            liveStatus: liveStatusMeta,
-            formScore: publicFormScore,
+            name: localName || officialName || "Player profile",
+            tag,
+            townHallLevel,
+            leagueBadge: getHomeLeagueBadgeMeta(player),
+            liveStatus: role === "clan" ? { text: "In clan only", tone: "neutral" } : buildProfileTopbarLiveStatusMeta(trackingMode, role, regularWar, cwl),
+            formScore: buildPlayerPublicFormScore(trackingMode, cwl, longTerm, context?.warPerformance, tag),
         });
-        if (mode === "loading") {
-            profileState.bodyEl.innerHTML = renderProfileLoadingScreen(context, displayName, tag, placementLabel);
-            return;
+
+        const actions = tag ? ['<a class="profile-action-btn" href="' + escapeAttr(getPlayerProfileUrl(tag)) + '">Open player in-game</a>'] : [];
+        const projected = localPlayer.projectedParticipant && !window.ROSTER_ADMIN_MODE;
+        const sourceAnchor = projected ? slugifyRosterAnchorPart(localPlayer.canonicalRosterId) : "";
+        if (sourceAnchor) actions.push('<a class="profile-action-btn secondary" data-profile-roster-source href="#' + escapeAttr(ROSTER_ANCHOR_PREFIX + sourceAnchor) + '">Open source roster</a>');
+        if (typeof window.ROSTER_OPEN_PLAYER_EDIT === "function" && tag && !localPlayer.projectedParticipant && !localPlayer.rosterReadOnly) {
+            actions.push('<button type="button" class="profile-action-btn secondary" data-profile-edit="1">Edit player</button>');
         }
 
-        const actionButtons = [
-            '<a class="profile-action-btn" href="' + escapeAttr(getPlayerProfileUrl(tag)) + '">Open player in-game</a>',
-        ];
-        const projectedSource = localPlayer.projectedParticipant && !window.ROSTER_ADMIN_MODE;
-        const sourceAnchor = projectedSource ? slugifyRosterAnchorPart(localPlayer.canonicalRosterId) : "";
-        if (sourceAnchor) {
-            actionButtons.push('<a class="profile-action-btn secondary" data-profile-roster-source href="#' +
-                escapeAttr(ROSTER_ANCHOR_PREFIX + sourceAnchor) + '">Open source roster</a>');
-        }
-        if (typeof window !== "undefined" && typeof window.ROSTER_OPEN_PLAYER_EDIT === "function" && tag
-            && !localPlayer.projectedParticipant && !localPlayer.rosterReadOnly) {
-            actionButtons.push('<button type="button" class="profile-action-btn secondary" data-profile-edit="1">Edit player</button>');
-        }
+        const rosterTitle = toStr(context?.rosterTitle).trim();
+        const location = trackingMode === "regularWar" && role === "main" && localPlayer.slot != null ? placement :
+            trackingMode === "cwl" && role && role !== "clan" && placement !== "-" ? placement : "";
+        const overview = '<div class="profile-overview"><div class="profile-overview__roster">' +
+            (rosterTitle ? '<strong>' + escapeHtml(rosterTitle) + '</strong>' : "") +
+            (location ? '<span>' + escapeHtml(location) + '</span>' : "") +
+            '</div><div class="profile-overview__actions">' + actions.join("") + "</div></div>";
 
-        const placementTone = placementLabel === "-" || role === "clan" ? ""
-            : (role === "main" ? "success" : (role === "missing" ? "alert" : "warning"));
-        const regularWarStateLabel = formatWarStateLabel(regularWar.currentWarState || "notinwar");
-        const clanDisplay = clanName || clanTag
-            ? (clanName || "Clan") + (clanTag ? (" " + clanTag) : "")
-            : "No clan";
-
-        const renderOverviewIdentityLine = (label, value, options) => {
-            const opts = options && typeof options === "object" ? options : {};
-            return '<div class="profile-overview__identity-line' + (opts.alert ? " is-alert" : "") + '">' +
-                '<span class="profile-overview__identity-label">' + escapeHtml(label) + "</span>" +
-                '<span class="profile-overview__identity-value">' + escapeHtml(toStr(value).trim() || "-") + "</span></div>";
-        };
-
-        const overviewQuickItems = trackingMode === "regularWar"
-            ? [
-                renderSummaryItem("Roster status", placementLabel, { tone: placementTone }),
-                renderSummaryItem("War state", regularWarStateLabel),
-                renderSummaryItem("Current attacks", regularCurrentAttacksLabel, {
-                    tone: regularWar.currentWarState === "inwar" && regularWar.current.attacksRemaining > 0 ? "alert" : "",
-                }),
-                renderSummaryItem("Current stars", regularCurrentStarsLabel, {
-                    subText: regularCurrentAvgDestructionLabel !== "-" ? ("Avg " + regularCurrentAvgDestructionLabel) : "",
-                }),
-            ]
-            : [
-                placementLabel === "-" ? renderSummaryItem("Roster", rosterName)
-                    : renderSummaryItem("Roster status", placementLabel, { tone: placementTone }),
-                renderSummaryItem("CWL stars", cwlStarsLabel, {
-                    tone: cwl.possibleStars > 0 ? (cwl.starsTotal < 8 ? "alert" : "success") : "",
-                }),
-                renderSummaryItem("Avg destruction", cwlAvgDestructionLabel),
-                suggestion
-                    ? renderSummaryItem("Suggestion", suggestion.statusLabel, { tone: suggestion.status === "out" ? "warning" : "success" })
-                    : renderSummaryItem("Attacks made", cwlAttacksLabel),
-            ];
-
-        const overviewDangerNotices = [];
-        const overviewInfoNotices = [];
-        const overviewNoteNotices = [];
-        if (projectedSource) {
-            const sourceRoster = toStr(localPlayer.canonicalRosterTitle || localPlayer.canonicalRosterId).trim();
-            const sourceDetail = sourceRoster ? " Source roster: " + sourceRoster + "." : "";
+        const thMismatch = mode === "ready" && toNonNegativeInt(localPlayer.th) > 0 && toNonNegativeInt(localPlayer.th) !== toNonNegativeInt(townHallLevel);
+        const details = renderProfileDetailList([
+            ["Discord", getDisplayDiscordUsernameForPlayer(localPlayer, lastRenderedData)],
+            ["Clan", toStr(player.clan?.name).trim() || normalizeClanTag(player.clan?.tag)],
+            ["Clan role", formatRole(player.role)],
+            ["Town Hall weapon", player.townHallWeaponLevel > 0 ? "Level " + player.townHallWeaponLevel : ""],
+            ["Roster Town Hall", thMismatch ? "TH" + localPlayer.th : ""],
+            ["Official name", localName && localName !== officialName ? officialName : ""],
+            ["Lineup suggestion", suggestion ? suggestion.statusLabel : ""],
+        ]);
+        const notes = (Array.isArray(localPlayer.notes) ? localPlayer.notes : []).map((note) => renderNotice("Roster note", note, "note"));
+        if (suggestion?.noteText) notes.push(renderNotice("Suggestion note", suggestion.noteText, "note"));
+        if (projected) {
+            const source = toStr(localPlayer.canonicalRosterTitle || localPlayer.canonicalRosterId).trim();
             const status = localPlayer.projectionStale ? "Source lineup data is stale." : "Read-only lineup entry.";
-            overviewInfoNotices.push(renderNotice("Projected lineup", status + sourceDetail, localPlayer.projectionStale ? "warning" : "note"));
+            notes.unshift(renderNotice("Projected lineup", status + (source ? " Source roster: " + source + "." : ""), localPlayer.projectionStale ? "warning" : "note"));
         }
-        for (let i = 0; i < localNotes.length; i++) {
-            overviewNoteNotices.push(renderNotice("Roster note", localNotes[i], "note"));
-        }
-        if (suggestion && suggestion.noteText) {
-            overviewNoteNotices.push(renderNotice("Suggestion note", suggestion.noteText, "note"));
-        }
-        if (storedThMismatch) {
-            overviewInfoNotices.push(renderNotice("TH mismatch", "Stored TH and official TH differ.", "warning"));
-        }
-        if (officialNameDiffers) {
-            overviewInfoNotices.push(renderNotice("Official name mismatch", "Official profile name differs from local roster name.", "warning"));
-        }
-        if (trackingMode === "regularWar") {
-            if (regularWar.currentWarUnavailableReason === "privateWarLog") {
-                overviewInfoNotices.push(renderNotice("Live war data", "Unavailable because the clan war log is private.", "warning"));
-            }
-            if (regularWar.aggregateStatusLevel === "warning" && regularWar.aggregateStatusMessage) {
-                overviewInfoNotices.push(renderNotice("Aggregate status", regularWar.aggregateStatusMessage, "warning"));
-            }
-            if (regularWar.currentWarState === "inwar" && regularWar.current.attacksRemaining > 0) {
-                overviewDangerNotices.push(renderNotice("Pending attacks", formatNumber(regularWar.current.attacksRemaining) + " attacks remaining in the current war.", "alert"));
-            }
-            if (regularWar.current.missedAttacks > 0) {
-                overviewDangerNotices.push(renderNotice("Missed attacks", "Missed " + formatNumber(regularWar.current.missedAttacks) + " attacks.", "alert"));
-            }
-        } else {
-            if (cwl.currentWarAttackPending >= 1) overviewDangerNotices.push(renderNotice("Pending attack", "Current CWL attack pending.", "alert"));
-            if (cwl.missedAttacks > 0) overviewDangerNotices.push(renderNotice("Missed attacks", "Missed " + formatNumber(cwl.missedAttacks) + " attacks.", "alert"));
-            if (cwl.possibleStars > 0 && cwl.starsTotal < 8) overviewDangerNotices.push(renderNotice("Reward target", "Below 8-star CWL threshold.", "alert"));
-        }
+        const rosterDetails = details || notes.length ? renderDisclosureSection({
+            title: "Roster & clan",
+            bodyHtml: details + (notes.length ? '<div class="profile-roster-notes">' + notes.join("") + "</div>" : ""),
+        }) : "";
+        const performanceNotice = regularWar.aggregateStatusLevel === "warning" && regularWar.aggregateStatusMessage
+            ? renderNotice("War history", regularWar.aggregateStatusMessage, "warning") : "";
+        const account = mode === "loading" ? '<p class="profile-inline-status" role="status">Loading player profile</p>' :
+            mode === "error" ? '<div class="profile-error-panel"><div class="profile-error-panel__title">Clash account details unavailable</div>' +
+                '<div class="profile-error-panel__body">' + escapeHtml(errorText || "The profile request failed.") + "</div></div>" :
+                renderProfileAccountSections(player, tag);
 
-        const renderNoticeRow = (itemsRaw, toneRaw) => {
-            const items = Array.isArray(itemsRaw) ? itemsRaw.filter(Boolean) : [];
-            if (!items.length) return "";
-            return '<div class="profile-overview__notice-row profile-overview__notice-row--' + escapeAttr(toStr(toneRaw).trim() || "note") + '">' + items.join("") + "</div>";
-        };
-
-        const overviewHtml = [
-            '<section class="profile-overview">',
-            '<div class="profile-overview__layout">',
-            '<div class="profile-overview__identity">',
-            '<div class="profile-overview__identity-head">',
-            '<div class="profile-overview__th-wrap">', renderTownHallBadge(townHallLevel, player.townHallWeaponLevel), "</div>",
-            '<div class="profile-overview__identity-copy"><h2 class="profile-overview__name">', escapeHtml(displayName), '</h2><div class="profile-overview__tag">', escapeHtml(tag || "-"), "</div></div>",
-            "</div>",
-            '<div class="profile-overview__identity-meta">',
-            renderOverviewIdentityLine("Discord", discordLabel),
-            renderOverviewIdentityLine("Clan", clanDisplay),
-            renderOverviewIdentityLine("Home league", leagueName || "Unranked"),
-            renderOverviewIdentityLine("Clan role", roleLabel || "Member"),
-            "</div>",
-            '<div class="profile-overview__actions">', actionButtons.join(""), "</div>",
-            "</div>",
-            '<aside class="profile-overview__snapshot"><div class="profile-overview__snapshot-title">Quick snapshot</div><div class="profile-overview__snapshot-grid">', overviewQuickItems.join(""), "</div></aside>",
-            "</div>",
-            renderNoticeRow(overviewDangerNotices, "danger"),
-            renderNoticeRow(overviewInfoNotices, "warning"),
-            renderNoticeRow(overviewNoteNotices, "note"),
-            "</section>",
-        ].join("");
-        const heroHtml = overviewHtml;
-
-        const localInfoCards = context && context.player ? [
-            renderMetaCard("Roster name", rosterName, {
-                emptyText: "Not assigned",
-                subText: context.rosterId ? ("Roster ID " + context.rosterId) : "",
-            }),
-            placementLabel !== "-" ? renderMetaCard("Roster status", placementLabel, { alert: role === "sub" || role === "missing" }) : "",
-            renderMetaCard("Discord", discordLabel, { emptyText: "Not set" }),
-            renderMetaCard("Stored TH", localStoredThLabel, {
-                alert: storedThMismatch,
-                subText: storedThMismatch ? ("Official TH" + formatNumber(toNonNegativeInt(townHallLevel))) : "",
-            }),
-            trackingMode === "regularWar" ? renderMetaCard("Current war state", regularWarStateLabel) : "",
-            suggestion ? renderMetaCard("Suggestion status", suggestion.statusLabel, { alert: suggestion.status === "out" }) : "",
-            officialNameDiffers ? renderMetaCard("Official name", player.name, { alert: true }) : "",
-        ].filter(Boolean).join("") : "";
-
-        const cwlStatsHtml = [
-            renderStatCard("CWL season", cwl.season || "-"),
-            renderStatCard("CWL stars", cwlStarsLabel, {
-                progress: cwl.starsPerf,
-                alert: cwl.possibleStars > 0 && cwl.starsTotal < 8,
-            }),
-            renderStatCard("Avg destruction", cwlAvgDestructionLabel, {
-                progress: cwl.avgDestruction != null ? (Number(cwl.avgDestruction) / 100) : null,
-            }),
-            renderStatCard("Attacks made", cwlAttacksLabel),
-            renderStatCard("Missed attacks", formatNumber(cwl.missedAttacks), { alert: cwl.missedAttacks > 0 }),
-            renderStatCard("Attack pending", cwl.currentWarAttackPending >= 1 ? "Yes" : "No", { alert: cwl.currentWarAttackPending >= 1 }),
-            renderStatCard("Reward threshold", cwl.possibleStars > 0 ? (cwl.starsTotal >= 8 ? "Met" : "Below 8 stars") : "N/A", {
-                alert: cwl.possibleStars > 0 && cwl.starsTotal < 8,
-                success: cwl.possibleStars > 0 && cwl.starsTotal >= 8,
-            }),
-            renderStatCard("Hit up / same / down", formatNumber(cwl.hitUpCount) + " / " + formatNumber(cwl.sameThHitCount) + " / " + formatNumber(cwl.hitDownCount)),
-        ].join("");
-        const regularWarStatsHtml = [
-            renderStatCard("Current war state", regularWarStateLabel),
-            renderStatCard("Attacks used / allowed", regularCurrentAttacksLabel),
-            renderStatCard("Attacks remaining", regularCurrentRemainingLabel, {
-                alert: regularWar.currentWarState === "inwar" && regularWar.current.attacksRemaining > 0,
-            }),
-            renderStatCard("Current stars", regularCurrentStarsLabel),
-            renderStatCard("Avg destruction", regularCurrentAvgDestructionLabel),
-            renderStatCard("Missed attacks", formatNumber(regularWar.current.missedAttacks), {
-                alert: regularWar.current.missedAttacks > 0,
-            }),
-            renderStatCard("Pending attacks", regularWar.currentWarState === "inwar" && regularWar.current.attacksRemaining > 0 ? "Yes" : "No", {
-                alert: regularWar.currentWarState === "inwar" && regularWar.current.attacksRemaining > 0,
-            }),
-            renderStatCard("Hit up / same / down", formatNumber(regularWar.current.hitUpCount) + " / " + formatNumber(regularWar.current.sameThHitCount) + " / " + formatNumber(regularWar.current.hitDownCount)),
-        ].join("");
-
-        const renderLongTermFocusedStatsCards = (statsRaw, options) => {
-            const stats = statsRaw && typeof statsRaw === "object" ? statsRaw : {};
-            const opts = options && typeof options === "object" ? options : {};
-            return [
-                renderStatCard("Participations", formatNumber(opts.participationsValue), {
-                    subText: toStr(opts.participationsSubText).trim(),
-                }),
-                renderStatCard("Attacks made", formatNumber(stats.attacksMade)),
-                renderStatCard("Missed attacks", formatNumber(stats.missedAttacks), { alert: stats.missedAttacks > 0 }),
-                renderStatCard("Avg stars per attack", stats.avgStarsPerAttack != null ? formatFixed(stats.avgStarsPerAttack, 2) : "-"),
-                renderStatCard("Avg destruction per attack", stats.avgDestructionPerAttack != null ? formatPercent(stats.avgDestructionPerAttack, 0) : "-", {
-                    progress: stats.avgDestructionPerAttack != null ? (Number(stats.avgDestructionPerAttack) / 100) : null,
-                }),
-                renderStatCard("Three-star attacks", formatNumber(stats.threeStarCount)),
-                renderStatCard("Hit up / same / down", formatNumber(stats.hitUpCount) + " / " + formatNumber(stats.sameThHitCount) + " / " + formatNumber(stats.hitDownCount)),
-            ].join("");
-        };
-        const overallLongTermStatsHtml = renderLongTermFocusedStatsCards(longTerm.overall, {
-            participationsValue: longTerm.overall.participationCount,
-            participationsSubText: "Regular wars + resolved CWL war days",
-        });
-        const regularLongTermStatsHtml = renderLongTermFocusedStatsCards(longTerm.regular, {
-            participationsValue: longTerm.regular.warsInLineup,
-            participationsSubText: "Regular wars in lineup",
-        });
-        const cwlLongTermStatsHtml = renderLongTermFocusedStatsCards(longTerm.cwl, {
-            participationsValue: longTerm.cwl.resolvedWarDays,
-            participationsSubText: "Resolved CWL war days",
-        });
-        const longTermCoverageParts = [];
-        if (longTerm.meta.finalizedRegularWarCount > 0 || longTerm.meta.finalizedCwlWarCount > 0) {
-            longTermCoverageParts.push(
-                "Regular wars finalized " + formatNumber(longTerm.meta.finalizedRegularWarCount) +
-                " | CWL wars finalized " + formatNumber(longTerm.meta.finalizedCwlWarCount)
-            );
-        }
-        if (longTerm.meta.lastSuccessfulLongTermFinalizationAt) {
-            longTermCoverageParts.push("Last long-term update " + formatProfileTimestamp(longTerm.meta.lastSuccessfulLongTermFinalizationAt));
-        }
-        const longTermCoverageNotice = longTermCoverageParts.length
-            ? renderNotice("Long-term coverage", longTermCoverageParts.join(" | "), "info")
-            : "";
-        const longTermHistoryBodyHtml = longTerm.hasAnyHistory
-            ? [
-                longTermCoverageNotice,
-                '<div class="profile-longterm" data-longterm-segmented="1" data-longterm-default="overall">',
-                '<div class="profile-longterm__controls" role="group" aria-label="Long-term view">',
-                '<button type="button" class="profile-longterm__toggle is-active" data-longterm-segment="overall" aria-pressed="true">Overall</button>',
-                '<button type="button" class="profile-longterm__toggle" data-longterm-segment="regular" aria-pressed="false">Regular</button>',
-                '<button type="button" class="profile-longterm__toggle" data-longterm-segment="cwl" aria-pressed="false">CWL</button>',
-                "</div>",
-                '<div class="profile-longterm__panel is-active" data-longterm-panel="overall" aria-hidden="false">',
-                '<div class="profile-stats-grid profile-stats-grid--dense">', overallLongTermStatsHtml, "</div>",
-                "</div>",
-                '<div class="profile-longterm__panel" data-longterm-panel="regular" aria-hidden="true" hidden>',
-                '<div class="profile-stats-grid profile-stats-grid--dense">', regularLongTermStatsHtml, "</div>",
-                "</div>",
-                '<div class="profile-longterm__panel" data-longterm-panel="cwl" aria-hidden="true" hidden>',
-                '<div class="profile-stats-grid profile-stats-grid--dense">', cwlLongTermStatsHtml, "</div>",
-                "</div>",
-                "</div>",
-            ].join("")
-            : '<div class="profile-empty">No finalized long-term war history is stored for this player yet.</div>';
-
-        const cwlPreviewItems = [
-            renderSummaryItem("CWL stars", cwlStarsLabel, { tone: cwl.possibleStars > 0 ? (cwl.starsTotal < 8 ? "alert" : "success") : "" }),
-            suggestion
-                ? renderSummaryItem("Suggestion", suggestion.statusLabel, { tone: suggestion.status === "out" ? "warning" : "success" })
-                : renderSummaryItem("Attacks made", cwlAttacksLabel),
-        ];
-        const regularWarPreviewItems = [
-            renderSummaryItem("Roster", placementLabel, { tone: placementTone }),
-            renderSummaryItem("Live status", liveStatusMeta.text, { tone: liveStatusMeta.tone }),
-        ];
-        const longTermPreviewItems = [
-            renderSummaryItem("Participations", formatNumber(longTerm.overall.participationCount)),
-            renderSummaryItem("Avg stars/atk", longTerm.overall.avgStarsPerAttack != null ? formatFixed(longTerm.overall.avgStarsPerAttack, 2) : "-"),
-        ];
-        const trackingPreviewItems = trackingMode === "regularWar" ? regularWarPreviewItems : cwlPreviewItems;
-        const trackingStatsHtml = trackingMode === "regularWar" ? regularWarStatsHtml : cwlStatsHtml;
-        const trackingStatsTitle = "Live war/CWL context";
-        const trackingDisclosureTitle = "Current context";
-        const trackingDisclosureSubtitle = trackingMode === "regularWar"
-            ? "Roster context and live regular-war details."
-            : (cwl.season ? ("Roster context and season " + cwl.season + " CWL details.") : "Roster context and live CWL details.");
-        const trackingDisclosureSource = trackingMode === "regularWar" ? "Local roster + current regular war" : "Local roster + current CWL season";
-        const longTermDisclosureTitle = "Long-term performance";
-        const longTermDisclosureSubtitle = "Segmented history across Overall, Regular, and CWL.";
-        const longTermDisclosureSource = "Shared warPerformance history";
-        const liveContextWarningNotices = [];
-        if (trackingMode === "regularWar") {
-            if (regularWar.currentWarUnavailableReason === "privateWarLog") {
-                liveContextWarningNotices.push(renderNotice("Live war data", "Unavailable because the clan war log is private.", "warning"));
-            }
-            if (regularWar.aggregateStatusLevel === "warning" && regularWar.aggregateStatusMessage) {
-                liveContextWarningNotices.push(renderNotice("Aggregate status", regularWar.aggregateStatusMessage, "warning"));
-            }
-        } else if (cwl.possibleStars > 0 && cwl.starsTotal < 8) {
-            liveContextWarningNotices.push(renderNotice("Reward target", "Below the 8-star CWL threshold.", "warning"));
-        }
-
-        const trackingRosterBodyHtml = [
-            '<div class="profile-section-grid profile-section-grid--two">',
-            '<div class="profile-subsection profile-subsection--dense">',
-            '<div class="profile-subsection__title">Roster context</div>',
-            '<div class="profile-meta-grid">', localInfoCards || '<div class="profile-empty">No local roster details are available.</div>', "</div>",
-            "</div>",
-            '<div class="profile-subsection profile-subsection--dense">',
-            '<div class="profile-subsection__title">', escapeHtml(trackingStatsTitle), "</div>",
-            liveContextWarningNotices.length ? ('<div class="profile-overview__notice-row profile-overview__notice-row--warning">' + liveContextWarningNotices.join("") + "</div>") : "",
-            '<div class="profile-stats-grid profile-stats-grid--dense">', trackingStatsHtml, "</div>",
-            "</div>",
-            "</div>",
-        ].join("");
-
-        if (mode === "error") {
-            const rosterBody = trackingRosterBodyHtml +
-                '<div class="profile-error-panel"><div class="profile-error-panel__title">Unable to load official profile data</div><div class="profile-error-panel__body">' +
-                escapeHtml(errorText || "Unknown error.") + "</div></div>";
-            const localSections = [
-                renderDisclosureSection({
-                    title: trackingDisclosureTitle,
-                    subtitle: "Local roster details remain available even when the official profile request fails.",
-                    source: trackingDisclosureSource,
-                    summaryItems: trackingPreviewItems,
-                    bodyHtml: rosterBody,
-                    open: true,
-                }),
-                renderDisclosureSection({
-                    title: longTermDisclosureTitle,
-                    subtitle: longTermDisclosureSubtitle,
-                    source: longTermDisclosureSource,
-                    summaryItems: longTermPreviewItems,
-                    bodyHtml: longTermHistoryBodyHtml,
-                    open: false,
-                }),
-            ].join("");
-            profileState.bodyEl.innerHTML = heroHtml + localSections;
-            syncProfileDisclosureState(profileState.bodyEl);
-            initLongTermSegmentedSections(profileState.bodyEl);
-            return;
-        }
-
-        const renderOfficialSnapshotGroup = (title, cards) =>
-            '<div class="profile-subsection profile-subsection--dense"><div class="profile-subsection__title">' + escapeHtml(title) +
-            '</div><div class="profile-stats-grid profile-stats-grid--dense">' + cards.join("") + "</div></div>";
-        const officialSnapshotBodyHtml = [
-            '<div class="profile-section-grid">',
-            renderOfficialSnapshotGroup("Combat", [
-                renderStatCard("Trophies", formatNumber(player.trophies)),
-                renderStatCard("Best trophies", formatNumber(player.bestTrophies)),
-                renderStatCard("War stars", formatNumber(player.warStars)),
-                renderStatCard("Attack wins", formatNumber(player.attackWins)),
-                renderStatCard("Defense wins", formatNumber(player.defenseWins)),
-            ]),
-            renderOfficialSnapshotGroup("Contribution", [
-                renderStatCard("Donations", formatNumber(player.donations)),
-                renderStatCard("Donations received", formatNumber(player.donationsReceived)),
-                renderStatCard("Clan capital contributions", formatNumber(player.clanCapitalContributions)),
-            ]),
-            renderOfficialSnapshotGroup("Account", [
-                renderStatCard("Exp level", formatNumber(player.expLevel)),
-                renderStatCard("Builder Hall", builderHall > 0 ? ("BH" + builderHall) : "-"),
-                renderStatCard("Builder trophies", formatNumber(player.versusTrophies)),
-            ]),
-            "</div>",
-        ].join("");
-
-        // Build army village.
-        const buildArmyVillageData = (key) => {
-            const isBuilder = key === "builderBase";
-            const heroes = sortArmyItems((player.heroes || []).filter((item) => toStr(item && item.village).toLowerCase().indexOf(isBuilder ? "builder" : "home") >= 0 || (!item.village && !isBuilder)), "heroes", key);
-            const troops = sortArmyItems((player.troops || []).filter((item) => toStr(item && item.village).toLowerCase().indexOf(isBuilder ? "builder" : "home") >= 0 || (!item.village && !isBuilder)), "troops", key);
-            const spells = isBuilder ? [] : sortArmyItems((player.spells || []).filter(() => !isBuilder), "spells", key);
-            return {
-                heroes: heroes,
-                troops: troops,
-                spells: spells,
-                counts: { heroes: heroes.length, troops: troops.length, spells: spells.length },
-            };
-        };
-        const renderVillageUnitRows = (itemsRaw) => {
-            const items = Array.isArray(itemsRaw) ? itemsRaw : [];
-            return items.map((item) => {
-                const level = toNonNegativeInt(item && item.level);
-                const maxLevel = toNonNegativeInt(item && item.maxLevel);
-                return '<div class="profile-unit-row"><div class="profile-unit-row__top"><div class="profile-unit-row__name">' + escapeHtml(item && item.name) + '</div>' +
-                    (item && item.superTroopIsActive ? renderChip("Active", "profile-chip--success") : "") +
-                    '</div><div class="profile-unit-row__level">Level ' + escapeHtml(formatNumber(level)) + (maxLevel > 0 ? (" / " + escapeHtml(formatNumber(maxLevel))) : "") + '</div>' +
-                    (maxLevel > 0 ? renderProgress(level / maxLevel, level >= maxLevel ? "success" : "") : "") + "</div>";
-            }).join("");
-        };
-        const renderVillageGroup = (label, itemsRaw, openByDefault) => {
-            const items = Array.isArray(itemsRaw) ? itemsRaw : [];
-            if (!items.length) return "";
-            return '<details class="profile-village-group"' + (openByDefault ? " open" : "") + '><summary><span class="profile-village-group__title">' +
-                escapeHtml(label) + '</span><span class="profile-village-group__count">' + escapeHtml(formatNumber(items.length)) + "</span></summary>" +
-                '<div class="profile-unit-list profile-unit-list--dense">' + renderVillageUnitRows(items) + "</div></details>";
-        };
-        const renderVillageSummaryPill = (label, value) =>
-            '<div class="profile-village-summary-pill"><span class="profile-village-summary-pill__label">' + escapeHtml(label) +
-            '</span><span class="profile-village-summary-pill__value">' + escapeHtml(value) + "</span></div>";
-
-        const homeArmy = buildArmyVillageData("homeVillage");
-        const builderArmy = buildArmyVillageData("builderBase");
-        const homeVillageHtml = [
-            '<div class="profile-village-card">',
-            '<div class="profile-village-card__title">Home Village</div>',
-            '<div class="profile-village-summary-grid">',
-            renderVillageSummaryPill("Heroes", formatNumber(homeArmy.counts.heroes)),
-            renderVillageSummaryPill("Troops", formatNumber(homeArmy.counts.troops)),
-            renderVillageSummaryPill("Spells", formatNumber(homeArmy.counts.spells)),
-            "</div>",
-            renderVillageGroup("Heroes", homeArmy.heroes, true),
-            renderVillageGroup("Troops", homeArmy.troops, false),
-            renderVillageGroup("Spells", homeArmy.spells, false),
-            "</div>",
-        ].join("");
-        const hasBuilderData = builderHall > 0 || player.versusTrophies != null || player.bestVersusTrophies != null || player.versusBattleWins != null
-            || builderArmy.counts.heroes > 0 || builderArmy.counts.troops > 0;
-        const builderVillageHtml = hasBuilderData
-            ? [
-                '<div class="profile-village-card profile-village-card--secondary">',
-                '<div class="profile-village-card__title">Builder Base</div>',
-                '<div class="profile-village-summary-grid">',
-                renderVillageSummaryPill("Builder Hall", builderHall > 0 ? ("BH" + builderHall) : "-"),
-                renderVillageSummaryPill("Trophies", formatNumber(player.versusTrophies)),
-                renderVillageSummaryPill("Wins", formatNumber(player.versusBattleWins)),
-                "</div>",
-                renderVillageGroup("Heroes", builderArmy.heroes, false),
-                renderVillageGroup("Troops", builderArmy.troops, false),
-                "</div>",
-            ].join("")
-            : "";
-        const villageProgressBodyHtml = '<div class="profile-village-grid">' + homeVillageHtml + builderVillageHtml + "</div>";
-
-        const labels = Array.isArray(player.labels) ? player.labels : [];
-        const hasLabels = labels.length > 0;
-        const labelsHtml = hasLabels
-            ? labels.map((label) =>
-                '<div class="profile-label-chip">' +
-                (label && label.iconUrls && (label.iconUrls.small || label.iconUrls.medium)
-                    ? ('<img class="profile-label-chip__icon" alt="" src="' + escapeAttr(label.iconUrls.small || label.iconUrls.medium) + '">')
-                    : "") +
-                '<span class="profile-label-chip__text">' + escapeHtml(label && label.name) + "</span></div>"
-            ).join("")
-            : "";
-
-        const achievements = Array.isArray(player.achievements) ? player.achievements : [];
-        const hasAchievements = achievements.length > 0;
-        const achievementsHtml = hasAchievements
-            ? '<details class="profile-achievements"><summary><span class="profile-achievements__summary-title">Show achievements</span>' +
-            renderChip(formatNumber(achievements.length), "profile-chip--muted") + "</summary><div class=\"profile-achievement-list\">" +
-            achievements.map((item) => {
-                const value = Number(item && item.value);
-                const target = Number(item && item.target);
-                return '<div class="profile-achievement-row"><div class="profile-achievement-row__top"><div class="profile-achievement-row__name">' +
-                    escapeHtml(item && item.name) + "</div>" + renderChip(formatNumber(toNonNegativeInt(item && item.stars)) + "/3 stars", "profile-chip--info") +
-                    "</div><div class=\"profile-achievement-row__meta\">" +
-                    escapeHtml((Number.isFinite(value) || Number.isFinite(target) ? (formatNumber(value) + " / " + formatNumber(target)) : "-") +
-                        (item && item.village ? (" • " + titleCase(item.village)) : "")) +
-                    "</div>" +
-                    (Number.isFinite(value) && Number.isFinite(target) && target > 0 ? renderProgress(value / target, value >= target ? "success" : "") : "") +
-                    "</div>";
-            }).join("") + "</div></details>"
-            : "";
-
-        const legendsJourneySection = renderLegendsJourneySection(player, tag);
-
-        const playerHouse = player.playerHouse && typeof player.playerHouse === "object" ? player.playerHouse : null;
-        const houseCards = playerHouse ? Object.keys(playerHouse).map((key) => {
-            if (key === "elements" || typeof playerHouse[key] === "object") return "";
-            return renderMetaCard(titleCase(key), playerHouse[key]);
-        }).join("") + ((Array.isArray(playerHouse.elements) ? playerHouse.elements : []).map((item) =>
-            renderMetaCard(titleCase(item && item.type || "Element"), item && (item.name != null ? item.name : item.id))
-        ).join("")) : "";
-        const hasAccountExtras = hasLabels || hasAchievements || !!houseCards;
-
-        const sections = [
-            renderDisclosureSection({
-                title: trackingDisclosureTitle,
-                subtitle: trackingDisclosureSubtitle,
-                source: trackingDisclosureSource,
-                summaryItems: trackingPreviewItems,
-                bodyHtml: trackingRosterBodyHtml,
-                open: true,
-            }),
-            renderDisclosureSection({
-                title: longTermDisclosureTitle,
-                subtitle: longTermDisclosureSubtitle,
-                source: longTermDisclosureSource,
-                summaryItems: longTermPreviewItems,
-                bodyHtml: longTermHistoryBodyHtml,
-                open: false,
-            }),
-            renderDisclosureSection({
-                title: "Official snapshot",
-                subtitle: "Grouped official totals for combat, contribution, and account context.",
-                source: "Official Clash data",
-                summaryItems: [
-                    renderSummaryItem("Trophies", formatNumber(player.trophies)),
-                    renderSummaryItem("War stars", formatNumber(player.warStars)),
-                ],
-                bodyHtml: officialSnapshotBodyHtml,
-                open: false,
-            }),
-            renderDisclosureSection({
-                title: "Village progress",
-                subtitle: "Home Village first, then Builder Base as lower-priority context.",
-                source: "Official Clash data",
-                summaryItems: [
-                    renderSummaryItem("Home heroes", homeArmy.counts.heroes ? formatNumber(homeArmy.counts.heroes) : "-"),
-                    renderSummaryItem("Builder Hall", builderHall > 0 ? ("BH" + builderHall) : "-"),
-                ],
-                bodyHtml: villageProgressBodyHtml,
-                open: false,
-            }),
-            legendsJourneySection,
-            hasAccountExtras ? renderDisclosureSection({
-                title: "Account extras",
-                subtitle: "Optional account metadata and long-tail profile details.",
-                source: "Official Clash data",
-                summaryItems: [
-                    renderSummaryItem("Labels", formatNumber(labels.length)),
-                    renderSummaryItem("Achievements", formatNumber(achievements.length)),
-                ],
-                bodyHtml: '<div class="profile-section-grid profile-section-grid--two">' +
-                    (hasLabels ? ('<div class="profile-subsection profile-subsection--dense"><div class="profile-subsection__title">Labels</div><div class="profile-label-list">' + labelsHtml + "</div></div>") : "") +
-                    (hasAchievements ? ('<div class="profile-subsection profile-subsection--dense"><div class="profile-subsection__title">Achievements</div>' + achievementsHtml + "</div></div>") : "") +
-                    (houseCards ? ('<div class="profile-subsection profile-subsection--dense"><div class="profile-subsection__title">Player House</div><div class="profile-meta-grid">' + houseCards + "</div></div>") : "") +
-                    "</div>",
-                sectionClass: "profile-disclosure--secondary",
-                open: false,
-            }) : "",
-        ].filter(Boolean).join("");
-
-        profileState.bodyEl.innerHTML = heroHtml + sections;
+        profileState.bodyEl.innerHTML = overview + renderProfileLongTerm(longTerm, getProfileWarAttackHistory(context, tag), performanceNotice) +
+            renderProfileCurrentWar(context, tag, trackingMode, regularWar, cwl) + rosterDetails + account;
         syncProfileDisclosureState(profileState.bodyEl);
         initLongTermSegmentedSections(profileState.bodyEl);
+        profileState.bodyEl.querySelectorAll?.("[data-attack-trend]").forEach(bindProfileAttackTrend);
+        profileState.bodyEl.querySelector?.("[data-profile-cwl-days]")?.appendChild(renderPlayerCwlAttackDays(context.rosterCwlStats, tag, context.prepActive));
         initLegendsJourneySections(profileState.bodyEl);
     };
 
@@ -4797,7 +4575,10 @@
                         ? (parentSection.classList.contains("is-open")
                             || summary.getAttribute("aria-expanded") === "true")
                         : false;
-                    if (parentSection) setProfileDisclosureState(parentSection, !isOpen);
+                    if (parentSection) {
+                        if (parentSection.classList.contains("profile-disclosure--performance")) profileState.longTermView.open = !isOpen;
+                        setProfileDisclosureState(parentSection, !isOpen);
+                    }
                 });
             }
             const shouldOpen = summary.getAttribute("aria-expanded") === "true" || section.classList.contains("is-open");
@@ -4897,6 +4678,8 @@
         profileState.activeTag = tag;
         profileState.activeRosterId = toStr(context && context.rosterId).trim();
         profileState.activeContext = context;
+        profileState.longTermView = { segment: "overall", trends: {}, open: true };
+        profileState.bodyEl.scrollTop = 0;
         profileState.requestToken++;
         const requestToken = profileState.requestToken;
         setActiveProfileTrigger(triggerEl);

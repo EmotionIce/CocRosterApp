@@ -2,6 +2,7 @@
 
 const REGULAR_WAR_ATTACK_CONTEXT_SCHEMA_VERSION = 1;
 const REGULAR_WAR_ATTACK_CONTEXT_MAX_ATTACKS = 4;
+const WAR_ATTACK_HISTORY_LIMIT = 16;
 
 // Reminder evidence belongs to one API observation of one war, never a season
 // aggregate. Missing attack arrays mean zero attacks in the Clash API; malformed
@@ -315,7 +316,48 @@ function sanitizeWarPerformanceStatsEntry_(entryRaw) {
 	out.hitUpCount = toNonNegativeInt_(entry.hitUpCount);
 	out.sameThHitCount = toNonNegativeInt_(entry.sameThHitCount);
 	out.hitDownCount = toNonNegativeInt_(entry.hitDownCount);
+	// Older aggregates did not retain every attack outcome. An absent count
+	// leaves that part of the star breakdown unknown.
+	const counts = entry.starCounts;
+	if (Array.isArray(counts) && counts.length === 4 && counts.every((count) => Number.isSafeInteger(count) && count >= 0) &&
+		counts.reduce((sum, count) => sum + count, 0) <= out.countedAttacks && counts.some(Boolean)) {
+		out.starCounts = counts.slice();
+	}
+	if (isWarAttackStarSequence_(entry.attackStars) && entry.attackStars.length === out.countedAttacks) {
+		out.attackStars = entry.attackStars.slice();
+	}
 	return out;
+}
+
+function isWarAttackStarSequence_(stars) {
+	return Array.isArray(stars) && stars.length > 0 && stars.length <= REGULAR_WAR_ATTACK_CONTEXT_MAX_ATTACKS &&
+		stars.every((value) => Number.isInteger(value) && value >= 0 && value <= 3);
+}
+
+function sanitizeRecentWarAttacks_(historyRaw) {
+	const history = Array.isArray(historyRaw) ? historyRaw : [];
+	return history.filter((war) => war && war.warId && parseIsoToMs_(war.endedAt) > 0 && isWarAttackStarSequence_(war.stars))
+		.map((war) => ({ warId: String(war.warId), endedAt: new Date(parseIsoToMs_(war.endedAt)).toISOString(), stars: war.stars.slice() }))
+		.sort((left, right) => right.endedAt.localeCompare(left.endedAt) || left.warId.localeCompare(right.warId))
+		.slice(0, WAR_ATTACK_HISTORY_LIMIT);
+}
+
+function sanitizeWarAttackHistory_(entry, historyRaw) {
+	const history = historyRaw && typeof historyRaw === "object" ? historyRaw : {};
+	const regular = sanitizeRecentWarAttacks_(history.regular);
+	const cwl = sanitizeRecentWarAttacks_(history.cwl);
+	if (regular.length || cwl.length) entry.recentAttacks = { regular: regular, cwl: cwl };
+}
+
+function updateRecentWarAttacks_(entry, mode, warId, endedAt, stars) {
+	const history = entry.recentAttacks || {};
+	const existing = history[mode] || [];
+	const next = existing.filter((war) => war.warId !== warId);
+	if (isWarAttackStarSequence_(stars) && parseIsoToMs_(endedAt) > 0) next.push({ warId: warId, endedAt: endedAt, stars: stars });
+	if (!next.length && !existing.length) return;
+	history[mode] = sanitizeRecentWarAttacks_(next);
+	if (history.regular?.length || history.cwl?.length) entry.recentAttacks = history;
+	else delete entry.recentAttacks;
 }
 
 // Sanitize one compact regular-war attack context item. Context is deliberately
@@ -391,6 +433,7 @@ function sanitizeWarPerformanceEntry_(entryRaw) {
 	out.overall = sanitizeWarPerformanceStatsEntry_(entry.overall);
 	out.regular = sanitizeWarPerformanceStatsEntry_(entry.regular);
 	out.cwl = sanitizeWarPerformanceStatsEntry_(entry.cwl);
+	sanitizeWarAttackHistory_(out, entry.recentAttacks);
 	const formStatsRaw = entry.formStats && typeof entry.formStats === "object" ? entry.formStats : null;
 	if (formStatsRaw) {
 		const formStats = createEmptyFormWarPerformanceEntry_();
@@ -1324,6 +1367,14 @@ function prepareWarPerformanceForRefresh_(roster, nowIso) {
 }
 
 // Merge war performance stats.
+function mergeWarStarCounts_(dest, src, sign) {
+	if (!src.starCounts) return;
+	const previous = dest.starCounts || [0, 0, 0, 0];
+	const counts = previous.map((count, stars) => Math.max(0, count + sign * src.starCounts[stars]));
+	if (counts.some(Boolean)) dest.starCounts = counts;
+	else delete dest.starCounts;
+}
+
 function mergeWarPerformanceStats_(dest, src) {
 	if (!dest || typeof dest !== "object" || !src || typeof src !== "object") return;
 	dest.warsInLineup = toNonNegativeInt_(dest.warsInLineup) + toNonNegativeInt_(src.warsInLineup);
@@ -1341,6 +1392,7 @@ function mergeWarPerformanceStats_(dest, src) {
 	dest.hitUpCount = toNonNegativeInt_(dest.hitUpCount) + toNonNegativeInt_(src.hitUpCount);
 	dest.sameThHitCount = toNonNegativeInt_(dest.sameThHitCount) + toNonNegativeInt_(src.sameThHitCount);
 	dest.hitDownCount = toNonNegativeInt_(dest.hitDownCount) + toNonNegativeInt_(src.hitDownCount);
+	mergeWarStarCounts_(dest, src, 1);
 }
 
 // Get war sides for clan.
@@ -1400,6 +1452,7 @@ function buildWarStatsFromMembers_(membersRaw, attacksPerMemberRaw, opponentThBy
 		}
 		stats.usedAttacks = attacks.length;
 		stats.attacksMade = attacks.length;
+		const starCounts = [0, 0, 0, 0];
 		const attackerTh = readTownHallLevel_(member);
 		for (let j = 0; j < attacks.length; j++) {
 			const attack = attacks[j] && typeof attacks[j] === "object" ? attacks[j] : {};
@@ -1412,10 +1465,20 @@ function buildWarStatsFromMembers_(membersRaw, attacksPerMemberRaw, opponentThBy
 			stats.countedAttacks++;
 			stats.formEligibleAttacks++;
 			if (stars === 3) stats.threeStarCount++;
+			if (Number.isInteger(attack.stars) && attack.stars >= 0 && attack.stars <= 3) starCounts[attack.stars]++;
 			if (typeof attackerTh === "number" && isFinite(attackerTh) && typeof defenderTh === "number" && isFinite(defenderTh)) {
 				if (attackerTh < defenderTh) stats.hitUpCount++;
 				else if (attackerTh > defenderTh) stats.hitDownCount++;
 				else stats.sameThHitCount++;
+			}
+		}
+		if (starCounts.some(Boolean)) stats.starCounts = starCounts;
+		if (attacks.length > 0 && attacks.length <= REGULAR_WAR_ATTACK_CONTEXT_MAX_ATTACKS) {
+			const ordered = attacks.slice().sort((left, right) => Number(left && left.order) - Number(right && right.order));
+			const stars = ordered.map((attack) => attack && attack.stars);
+			if (isWarAttackStarSequence_(stars) && (ordered.length === 1 || ordered.every((attack, index) =>
+				Number.isInteger(attack.order) && attack.order > 0 && (index === 0 || attack.order > ordered[index - 1].order)))) {
+				stats.attackStars = stars;
 			}
 		}
 		out[tag] = stats;
@@ -1636,6 +1699,12 @@ function convertCwlAggregateToWarPerformanceStatsByTag_(aggregateRaw) {
 		stats.hitUpCount = cwl.hitUpCount;
 		stats.sameThHitCount = cwl.sameThHitCount;
 		stats.hitDownCount = cwl.hitDownCount;
+		const attacks = (cwl.attackResults || []).filter((attack) => !attack.missed);
+		if (stats.countedAttacks === 1 && attacks.length === 1 && attacks[0].stars === stats.starsTotal) {
+			stats.attackStars = [attacks[0].stars];
+			stats.starCounts = [0, 0, 0, 0];
+			stats.starCounts[attacks[0].stars] = 1;
+		}
 		out[tag] = stats;
 	}
 	return out;
@@ -2250,6 +2319,7 @@ function applyWarSnapshotToLongTermAggregate_(warPerformance, modeRaw, identifie
 		if (!entry) continue;
 		mergeWarPerformanceStats_(entry.cwl, stats);
 		mergeWarPerformanceStats_(entry.overall, stats);
+		updateRecentWarAttacks_(entry, "cwl", identifier, moderationTiming && moderationTiming.endTime, stats.attackStars);
 	}
 
 	warPerformance.processedCwlWarTags[identifier] = true;
@@ -2285,7 +2355,8 @@ function finalizeRegularWarIntoWarPerformance_(warPerformance, war, clanTag, tra
 		moderationTiming,
 	);
 	if (result && result.applied && typeof emitPlayerWarEventCandidate_ === "function") {
-		emitPlayerWarEventCandidate_(buildRegularPlayerWarCandidate_(warPerformance, warKey, clanTag, "", formContextByTag));
+		const endTime = (war.currentWarMeta || war).endTime;
+		emitPlayerWarEventCandidate_(buildRegularPlayerWarCandidate_(warPerformance, warKey, clanTag, "", formContextByTag, endTime));
 	}
 	return !!result.applied;
 }
@@ -2353,7 +2424,7 @@ function ingestCwlWarIntoWarPerformance_(warPerformance, war, warTagRaw, clanTag
 	const warTag = normalizeTag_(warTagRaw) || normalizeTag_(war && war.warTag);
 	if (!warTag) return false;
 	const statsByTag = computeCwlWarStatsFromWar_(war, clanTag, trackedTagSet);
-	const result = applyWarSnapshotToLongTermAggregate_(warPerformance, "cwl", warTag, statsByTag, nowIso, source || "cwlWarFinalized", "cwlWarFinalized", false);
+	const result = applyWarSnapshotToLongTermAggregate_(warPerformance, "cwl", warTag, statsByTag, nowIso, source || "cwlWarFinalized", "cwlWarFinalized", false, null, { endTime: war && war.endTime });
 	if (result && result.applied && typeof emitPlayerWarEventCandidate_ === "function") {
 		emitPlayerWarEventCandidate_(
 			buildCwlPlayerWarCandidate_(statsByTag, warTag, clanTag, options.rosterId, {

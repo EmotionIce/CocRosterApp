@@ -39,6 +39,7 @@ const loadRosterCardInternals = (window = {}, overrides = {}) => {
   vm.runInNewContext(clientCode.replace(marker, `
     window.rosterCardInternals = {
         buildRosterDisplayBundle, filterRostersByQuery, getPlayerCwlAttackDays, renderPlayerCwlAttackDays, renderRosterCard,
+        getProfileWarAttackHistory, getProfileStarCountRanges, buildProfileAttackTrend,
         getPlayerContext(rosters, tag, rosterId) {
             lastRenderedData = { rosters };
             lastRenderedRosterDisplayById = buildRosterDisplayBundle(rosters).byRosterId;
@@ -46,9 +47,11 @@ const loadRosterCardInternals = (window = {}, overrides = {}) => {
         },
         renderProfile(context, mode = "ready") {
             profileState.bodyEl = {};
+            profileState.topbarThEl = {};
+            profileState.topbarStatusEl = {};
             const response = mode === "loading" ? null : { player: context.player };
             renderProfileContent(context, response, mode);
-            return profileState.bodyEl.innerHTML;
+            return profileState.topbarThEl.innerHTML + profileState.topbarStatusEl.innerHTML + profileState.bodyEl.innerHTML;
         },
     };
     return;
@@ -194,10 +197,57 @@ test("player profiles render a loading screen for both war modes", () => {
   const regularWar = renderProfile({ ...context, trackingMode: "regularWar" }, "loading");
   for (const profile of [cwl, regularWar]) {
     assert.match(profile, /Loading player profile/);
+    assert.match(profile, /Long-term performance/);
     assert.match(profile, />Turtle</);
   }
   assert.doesNotMatch(cwl, />In war #1</);
   assert.match(regularWar, />In war #1</);
+});
+
+test("the profile leads with performance, fractional stars and a bounded attack trend", () => {
+  const { renderProfile, buildProfileAttackTrend, getProfileStarCountRanges } = loadRosterCardInternals();
+  const player = { tag: "#P0L", name: "Alpha", troops: [{ name: "Archer", level: 5, maxLevel: 12 }], trophies: 1500 };
+  const stats = { attacksMade: 12, countedAttacks: 12, starsTotal: 28, totalDestruction: 1092, threeStarCount: 6, starCounts: [0, 2, 4, 6] };
+  const wars = Array.from({ length: 6 }, (_, i) => ({ warId: "war-" + i, endedAt: "2026-10-0" + (i + 1), stars: [i < 2 ? 1 : 2, 3] }));
+  const warPerformance = { byTag: { [player.tag]: { overall: stats, regular: stats, recentAttacks: { regular: wars } } } };
+  const html = renderProfile({ player, warPerformance });
+  const sections = Array.from(html.matchAll(/profile-disclosure__title">([^<]+)/g), match => match[1]);
+  assert.deepEqual(sections, ["Long-term performance", "Account stats", "Village progress"]);
+  assert.doesNotMatch(html, /Quick snapshot|Current context|Participations/);
+  assert.match(html, /profile-disclosure--performance is-open/);
+  assert.match(html, /Avg stars[\s\S]*2\.33[\s\S]*--star-fill:33\.3%[\s\S]*91%/);
+  for (const label of ["2 1-star attacks", "4 2-star attacks", "6 3-star attacks"]) assert.ok(html.includes(label));
+  assert.match(html, /Last 5 attacks/);
+  assert.match(html, /selected>Last 10 attacks/);
+  const attacks = [1, 0, 3, 1, 3, 2, 3, 3, 3, 3];
+  assert.deepEqual(Array.from(buildProfileAttackTrend(attacks, 5, "triples"), point => point.average), [0.4, 0.6, 0.6, 0.8, 0.8]);
+  assert.deepEqual(Array.from(buildProfileAttackTrend(attacks, 5, "stars"), point => point.average), [1.8, 2.4, 2.4, 2.8, 2.8]);
+  const legacy = { countedAttacks: 6, starsTotal: 11, threeStarCount: 2 };
+  assert.deepEqual(Array.from(getProfileStarCountRanges(legacy, []), range => Array.from(range)), [[1, 3], [1, 2], [2, 2]]);
+});
+
+test("legacy attack history uses only ordered or provable finalized results", () => {
+  const { getProfileWarAttackHistory } = loadRosterCardInternals();
+  const tag = "#P0L";
+  const war = (date, stats, authoritative = true) => ({ finalizedAt: date, authoritative, statsByTag: { [tag]: stats } });
+  const warPerformance = {
+    regularWarHistoryByKey: {
+      proven: war("2026-11-01", { countedAttacks: 2, starsTotal: 4, threeStarCount: 0 }),
+      ambiguous: war("2026-11-02", { countedAttacks: 2, starsTotal: 2, threeStarCount: 0 }),
+      provisional: war("2026-11-04", { countedAttacks: 1, starsTotal: 3 }, false),
+    },
+    processedCwlWarTags: { "#CW1": true },
+  };
+  const rosterCwlStats = { byTag: { [tag]: { attackResults: [
+    { warId: "#CW1", stars: 0, missed: false, endedAt: "2026-11-03" },
+    { warId: "#CW2", stars: 3, missed: false, endedAt: "2026-11-04" },
+  ] } }, attackDays: [
+    { warTag: "#CW1", state: "warEnded", starsByTag: { [tag]: 0 }, verifiedEndedAt: "2026-11-03" },
+    { warTag: "#CW2", state: "inWar", starsByTag: { [tag]: 3 } },
+  ] };
+  const history = getProfileWarAttackHistory({ warPerformance, rosterCwlStats }, tag);
+  assert.deepEqual(Array.from(history.overall), [2, 2, 0]);
+  assert.deepEqual(Array.from(history.cwl), [0]);
 });
 
 test("public cards use one projection marker and keep the source in the player profile", () => {

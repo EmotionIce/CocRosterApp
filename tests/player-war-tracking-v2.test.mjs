@@ -134,6 +134,38 @@ test("canonical CWL season summaries retain the latest finalized event time", ()
   );
 });
 
+test("finalized histories retain zero-star outcomes, attack order and distinct war modes", () => {
+  const b = loadBackend();
+  const tag = "#P2L9";
+  const regularStats = b.buildWarStatsFromMembers_([{ tag, attacks: [
+    { stars: 2, order: 7, destructionPercentage: 90 }, { stars: 0, order: 3, destructionPercentage: 20 },
+  ] }], 2, {}, {}, "regular")[tag];
+  const cwlStats = b.convertCwlAggregateToWarPerformanceStatsByTag_({ [tag]: {
+    countedAttacks: 1, attacksMade: 1, starsTotal: 3, threeStarCount: 1, attackResults: [{ warId: "#CW1", stars: 3 }],
+  } })[tag];
+  const regular = b.buildPlayerWarEventCandidate_({
+    kind: "regular", warKey: "regular-1", clanTag: "#CLANA", endTime: "20261001T170000.000Z",
+    contributionsByTag: { [tag]: { stats: regularStats } },
+  });
+  const cwl = b.buildCwlPlayerWarCandidate_({ [tag]: cwlStats }, "#CW1", "#CLANA", "roster", {
+    season: "2026-10", endTime: "20261002T170000.000Z",
+  });
+  const store = b.finalizePlayerWarEventCandidates_(null, [cwl, regular], { persist: false }).store;
+  const entry = store.byTag[tag];
+  assert.deepEqual(Array.from(entry.overall.starCounts), [1, 0, 1, 1]);
+  assert.deepEqual(Array.from(entry.recentAttacks.regular[0].stars), [0, 2]);
+  assert.equal(entry.recentAttacks.regular[0].endedAt, "2026-10-01T17:00:00.000Z");
+  assert.deepEqual(Array.from(entry.recentAttacks.cwl[0].stars), [3]);
+  const legacy = b.createEmptyRosterWarPerformance_();
+  b.applyWarSnapshotToLongTermAggregate_(legacy, "cwl", "#CW1", { [tag]: cwlStats }, "2026-10-02T18:00:00.000Z", "settled", "settled", false, null, { endTime: "20261002T170000.000Z" });
+  const legacyEntry = b.sanitizeRosterWarPerformance_(legacy).byTag[tag];
+  assert.deepEqual(Array.from(legacyEntry.cwl.starCounts), [0, 0, 0, 1]);
+  assert.deepEqual(Array.from(legacyEntry.recentAttacks.cwl[0].stars), [3]);
+  b.applyPlayerWarEventDelta_(store, regular, -1);
+  assert.deepEqual(Array.from(store.byTag[tag].overall.starCounts), [0, 0, 0, 1]);
+  assert.equal(store.byTag[tag].recentAttacks.regular.length, 0);
+});
+
 test("a season-aware CWL replay upgrades legacy seasonless evidence without double-counting", () => {
   const b = loadBackend();
   const tag = "#P2L9";

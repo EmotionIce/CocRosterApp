@@ -1575,6 +1575,8 @@ function captureSettledCwlHistoryFromCoordinatorView_(warPerformanceRaw, cwlView
 			"cwlRuntimeSettled",
 			"cwlRuntimeSettled",
 			false,
+			null,
+			{ endTime: contribution.endTime },
 		);
 		if (applied && applied.applied && typeof emitPlayerWarEventCandidate_ === "function") {
 			emitPlayerWarEventCandidate_(
