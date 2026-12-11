@@ -341,6 +341,7 @@ function sanitizeMetricsDonationCycleLedger_(ledgerRaw, seasonIdRaw) {
 
 	const lastClanTag = normalizeTag_(ledger.lastClanTag);
 	if (lastClanTag) out.lastClanTag = lastClanTag;
+	if (ledger.rolloverCorrected === true) out.rolloverCorrected = true;
 
 	return out;
 }
@@ -1081,6 +1082,13 @@ function resolveDonationCycleForMetricsCapture_(captureCtxRaw) {
 	};
 }
 
+// The clan members API can still report the previous season's counters just after rollover.
+function isDonationSeasonRolloverSnapshot_(capturedAt, cycle) {
+	const startsAtMs = parseIsoToMs_(cycle && cycle.startsAt);
+	const elapsedMs = parseIsoToMs_(capturedAt) - startsAtMs;
+	return startsAtMs > 0 && elapsedMs >= 0 && elapsedMs < DONATION_SEASON_ROLLOVER_GRACE_MS;
+}
+
 // Handle upsert daily trophy history point.
 function upsertDailyTrophyHistoryPoint_(entry, pointRaw, captureDateRaw) {
 	const entryObj = entry && typeof entry === "object" ? entry : {};
@@ -1151,7 +1159,7 @@ function updateDonationCycleLedgerForSnapshot_(entry, snapshotRaw, captureCtx) {
 
 	const cycle = resolveDonationCycleForMetricsCapture_(context);
 	const seasonId = sanitizeDonationCycleKey_(cycle && cycle.seasonId);
-	if (!seasonId) return false;
+	if (!seasonId || isDonationSeasonRolloverSnapshot_(context.capturedAt, cycle)) return false;
 
 	const donationCycles = entryObj.donationCycles && typeof entryObj.donationCycles === "object" ? entryObj.donationCycles : {};
 	const before = JSON.stringify(pruneDonationCycles_(donationCycles));

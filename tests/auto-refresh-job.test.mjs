@@ -4171,6 +4171,115 @@ test("queue-mode Firebase batches defer instead of serial fallback", () => {
   assert.equal(fallbackCalls[0].payload["bad/one"].ok, true);
 });
 
+test("donation refresh waits for the game counters to settle at the season rollover", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const seasonId = "ranked-legend-i-2026-05-18";
+  backend.readDonationRefreshSource_ = () => ({ versionId: "source", clanTags: ["#CLAN"] });
+  backend.readPublishedActiveVersionId_ = () => "source";
+  backend.enqueueCloudflareDonationSeasonPublication_ = () => ({ ok: true });
+  const refresh = (capturedAt, donations, donationsReceived) => backend.runDonationRefreshCore_({
+    prefetched: {
+      snapshotByClanTag: {
+        "#CLAN": { capturedAt, metricsMembers: [{ tag: "#PLAYER", donations, donationsReceived }] },
+      },
+    },
+  });
+
+  const openingCapture = "2026-05-18T05:00:51.000Z";
+  assert.equal(refresh(openingCapture, 1283, 1116).reason, "seasonRollover");
+  assert.equal(backend.firebaseRequestJson_("donationRefresh/current", "GET"), null);
+  const entry = backend.createEmptyPlayerMetricsEntry_("#PLAYER", "Player");
+  assert.equal(backend.updateDonationCycleLedgerForSnapshot_(entry, { tag: "#PLAYER", donations: 1283 }, { capturedAt: openingCapture }), false);
+  assert.equal(Object.keys(entry.donationCycles).length, 0);
+
+  assert.equal(refresh("2026-05-18T05:15:00.000Z", 5, 2).status, "ok");
+  const ledger = backend.readDonationRefreshOverlayBySeason_(seasonId).byTag["#PLAYER"].donationCycle;
+  assert.equal(ledger.cycleTotalDonations, 5);
+  assert.equal(ledger.cycleTotalDonationsReceived, 2);
+  assert.equal(ledger.resetCount, 0);
+});
+
+test("donation rollover repair removes known carryover once and preserves later observations", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  backend.__properties.set("ADMIN_PW", "secret");
+  const seasonId = "ranked-legend-i-2026-05-18";
+  const openingCaptureAt = "2026-05-18T05:00:51.000Z";
+  const currentMeta = { seasonId, startsAt: "2026-05-18T05:00:00.000Z", endsAt: "2026-06-15T05:00:00.000Z", updatedAt: "2026-05-20T15:00:00.000Z" };
+  const previousMeta = { seasonId: "ranked-legend-i-2026-04-20", startsAt: "2026-04-20T05:00:00.000Z", endsAt: currentMeta.startsAt };
+  const read = (id = seasonId) => backend.readDonationRefreshOverlayBySeason_(id);
+  const put = (path, value) => backend.firebaseRequestJson_(path, "PUT", backend.encodeFirebaseObjectKeysRecursive_(value));
+  const enrollment = (tag, meta, ledger) => ({ tag, donationCycle: { ...meta, ...ledger } });
+  put("donationRefresh/current", currentMeta);
+  put("donationRefresh/bySeason/" + previousMeta.seasonId, {
+    meta: previousMeta,
+    byTag: { "#PLAYER": enrollment("#PLAYER", previousMeta, { rawDonationsLastSeen: 100, rawDonationsReceivedLastSeen: 40 }) },
+  });
+  put("donationRefresh/bySeason/" + seasonId, {
+    meta: currentMeta,
+    byTag: {
+      "#PLAYER": enrollment("#PLAYER", currentMeta, {
+        firstSeenAt: openingCaptureAt, lastSeenAt: currentMeta.updatedAt, resetCount: 2, receivedResetCount: 1,
+        cycleTotalDonations: 147, rawDonationsLastSeen: 12, cycleTotalDonationsReceived: 48, rawDonationsReceivedLastSeen: 8,
+      }),
+      "#OPENING": enrollment("#OPENING", currentMeta, {
+        firstSeenAt: openingCaptureAt, lastSeenAt: openingCaptureAt, cycleTotalDonations: 20, rawDonationsLastSeen: 20,
+      }),
+      "#LATER": enrollment("#LATER", currentMeta, {
+        firstSeenAt: "2026-05-18T05:15:00.000Z", lastSeenAt: currentMeta.updatedAt, cycleTotalDonations: 77, rawDonationsLastSeen: 77,
+      }),
+    },
+  });
+  const preRepair = read();
+  const previous = read(previousMeta.seasonId);
+  const payload = { seasonId, openingCaptureAt };
+  const enqueueCalls = [];
+  backend.enqueueCloudflareDonationSeasonPublication_ = (season, reason) => {
+    enqueueCalls.push([season, reason]);
+    return { ok: enqueueCalls.length > 1 };
+  };
+  const invoke = (options, password = "secret") => backend.runAdminApiMethod_("repairDonationRefreshRollover", [options, password]);
+
+  assert.throws(() => invoke({ ...payload, apply: true }, "wrong"), /Authentication failed/);
+  const preview = invoke(payload);
+  assert.equal(preview.dryRun, true);
+  assert.equal(preview.correctedPlayerCount, 2);
+  assert.equal(preview.donationsRemoved, 120);
+  assert.equal(preview.donationsReceivedRemoved, 40);
+  assert.equal(preview.playersWithUnresolvedOpeningBalance, 1);
+  assert.deepEqual(read(), preRepair);
+
+  const applied = invoke({ ...payload, apply: true });
+  assert.equal(applied.publicDonationPayloadChanged, true);
+  assert.equal(applied.cloudflareDonationPublish.ok, false);
+  const repaired = read();
+  const ledger = repaired.byTag["#PLAYER"].donationCycle;
+  assert.equal(ledger.cycleTotalDonations, 47);
+  assert.equal(ledger.rawDonationsLastSeen, 12);
+  assert.equal(ledger.cycleTotalDonationsReceived, 8);
+  assert.equal(ledger.lastSeenAt, currentMeta.updatedAt);
+  assert.equal(repaired.byTag["#OPENING"].donationCycle.cycleTotalDonations, 0);
+  assert.equal(repaired.byTag["#OPENING"].donationCycle.rawDonationsLastSeen, 0);
+  assert.deepEqual(repaired.byTag["#LATER"], preRepair.byTag["#LATER"]);
+  assert.deepEqual(read(previousMeta.seasonId), previous);
+  assert.equal(repaired.meta.updatedAt, applied.writtenAt);
+  assert.equal(backend.firebaseRequestJson_("donationRefresh/current", "GET").updatedAt, applied.writtenAt);
+
+  const retry = invoke({ ...payload, apply: true });
+  assert.equal(retry.alreadyCorrectedPlayerCount, 2);
+  assert.equal(retry.donationsRemoved, 0);
+  assert.equal(retry.cloudflareDonationPublish.ok, true);
+  assert.deepEqual(enqueueCalls, [[seasonId, "donation-rollover-repair"], [seasonId, "donation-publication-recovery"]]);
+  assert.deepEqual(read(), repaired);
+
+  const next = backend.buildDonationRefreshEntryForSnapshot_(
+    { tag: "#PLAYER", donations: 16, donationsReceived: 9, capturedAt: "2026-05-20T15:15:00.000Z" },
+    "#CLAN", seasonId, "source", preRepair.byTag["#PLAYER"].donationCycle, repaired.byTag["#PLAYER"],
+  );
+  assert.equal(next.donationCycle.rolloverCorrected, true);
+  assert.equal(next.donationCycle.cycleTotalDonations, 51);
+  assert.equal(next.donationCycle.cycleTotalDonationsReceived, 9);
+});
+
 test("detached donation refresh is atomic and preserves continuity across version changes and leave/rejoin", () => {
   const backend = installMemoryFirebase(loadBackend());
   const data = backend.validateRosterData_(buildRosterData());

@@ -152,6 +152,7 @@ function chooseLatestDonationLedger_(baseLedgerRaw, overlayLedgerRaw, seasonIdRa
 	const overlay = sanitizeMetricsDonationCycleLedger_(overlayLedgerRaw, seasonId);
 	if (!base) return overlay;
 	if (!overlay) return base;
+	if (base.rolloverCorrected !== overlay.rolloverCorrected) return overlay.rolloverCorrected ? overlay : base;
 	const baseMs = getDonationLedgerLastSeenMs_(base);
 	const overlayMs = getDonationLedgerLastSeenMs_(overlay);
 	const newer = overlayMs >= baseMs ? overlay : base;
@@ -517,6 +518,9 @@ function runDonationRefreshCore_(optionsRaw) {
 		const cycle = resolveDonationCycleForMetricsCapture_(captureCtx);
 		const seasonId = sanitizeDonationCycleKey_(cycle && cycle.seasonId);
 		if (!seasonId) throw new Error("Unable to resolve donation refresh season.");
+		if (isDonationSeasonRolloverSnapshot_(captureCtx.capturedAt, cycle)) {
+			return { ok: true, status: "skipped", skipped: true, reason: "seasonRollover", seasonId: seasonId };
+		}
 
 		const snapshots = [];
 		const touchedTags = [];
@@ -666,6 +670,10 @@ function runDonationRefreshCore_(optionsRaw) {
 			cloudflareActiveMirrorRepair: cloudflareActiveMirrorRepair,
 		};
 	});
+	return enqueuePendingDonationRefreshSeasons_(refreshResult, "donation-refresh-write");
+}
+
+function enqueuePendingDonationRefreshSeasons_(refreshResult, writeReason) {
 	const publicationSeasonIds = listDonationPublicationRecoverySeasonIds_();
 	if (refreshResult && refreshResult.publicDonationPayloadChanged && refreshResult.seasonId && publicationSeasonIds.indexOf(refreshResult.seasonId) < 0) publicationSeasonIds.push(refreshResult.seasonId);
 	if (publicationSeasonIds.length && typeof enqueueCloudflareDonationSeasonPublication_ === "function") {
@@ -675,7 +683,7 @@ function runDonationRefreshCore_(optionsRaw) {
 			let enqueued;
 			try {
 				if (typeof assertExecutionBudget_ === "function") assertExecutionBudget_(5000, "donation Cloudflare enqueue");
-				enqueued = enqueueCloudflareDonationSeasonPublication_(seasonId, refreshResult && refreshResult.publicDonationPayloadChanged && seasonId === refreshResult.seasonId ? "donation-refresh-write" : "donation-publication-recovery");
+				enqueued = enqueueCloudflareDonationSeasonPublication_(seasonId, refreshResult && refreshResult.publicDonationPayloadChanged && seasonId === refreshResult.seasonId ? writeReason : "donation-publication-recovery");
 			} catch (err) {
 				enqueued = { ok: false, error: errorMessage_(err), queued: false, seasonId: seasonId };
 			}
@@ -693,6 +701,83 @@ function runDonationRefreshCore_(optionsRaw) {
 		refreshResult.cloudflareDonationPublish = { ok: true, skipped: true, reason: "unchanged-no-recovery" };
 	}
 	return refreshResult;
+}
+
+function repairDonationRefreshRollover(payloadRaw, password) {
+	assertAdminPassword_(password);
+	const payload = payloadRaw && typeof payloadRaw === "object" ? payloadRaw : {};
+	const openingMs = parseIsoToMs_(payload.openingCaptureAt);
+	const seasonId = sanitizeDonationCycleKey_(payload.seasonId);
+	if (!seasonId || !openingMs) throw new Error("The donation season and opening capture timestamp are required.");
+	const openingCaptureAt = new Date(openingMs).toISOString();
+	const cycle = resolveDonationCycleForMetricsCapture_({ capturedAt: openingCaptureAt });
+	if (cycle.seasonId !== seasonId || !isDonationSeasonRolloverSnapshot_(openingCaptureAt, cycle)) {
+		throw new Error("The opening capture must be within the specified donation season's rollover window.");
+	}
+	const previousCycle = resolveDonationCycleForMetricsCapture_({ capturedAt: new Date(parseIsoToMs_(cycle.startsAt) - 1).toISOString() });
+	const dryRun = payload.apply !== true;
+	const result = withDonationRefreshLock_("donation-rollover-repair", ACTIVE_ROSTER_JOB_LOCK_WAIT_MS, function () {
+		const currentPath = buildFirebaseChildPath_(FIREBASE_DONATION_REFRESH_PATH, "current");
+		const current = decodeFirebaseObjectKeysRecursive_(firebaseRequestJson_(currentPath, "GET"));
+		if (!current || current.seasonId !== seasonId) throw new Error("Only the current donation season can be repaired.");
+		const overlay = readDonationRefreshOverlayBySeason_(seasonId);
+		const previous = readDonationRefreshOverlayBySeason_(previousCycle.seasonId);
+		if (!overlay.meta || !previous.meta || previous.meta.endsAt !== cycle.startsAt) {
+			throw new Error("Both the current and immediately preceding donation overlays are required.");
+		}
+
+		const summary = {
+			ok: true, seasonId: seasonId, dryRun: dryRun, matchedPlayerCount: 0, correctedPlayerCount: 0,
+			alreadyCorrectedPlayerCount: 0, playersWithUnresolvedOpeningBalance: 0,
+			donationsRemoved: 0, donationsReceivedRemoved: 0, publicDonationPayloadChanged: false,
+		};
+		const writes = [];
+		for (const tag of Object.keys(overlay.byTag)) {
+			const entry = overlay.byTag[tag];
+			const ledger = entry.donationCycle;
+			if (ledger.firstSeenAt !== openingCaptureAt) continue;
+			summary.matchedPlayerCount++;
+			if (ledger.rolloverCorrected === true) {
+				summary.alreadyCorrectedPlayerCount++;
+				continue;
+			}
+			const previousLedger = previous.byTag[tag] && previous.byTag[tag].donationCycle;
+			const openingOnly = isDonationSeasonRolloverSnapshot_(ledger.lastSeenAt || ledger.firstSeenAt, cycle);
+			// After a reset, the raw counter is from the new season. Use the last
+			// recorded prior-season balance to bound the subtraction and preserve
+			// any balance accumulated across later clan or counter resets.
+			const donationsBeforeLatestReset = Math.max(0, ledger.cycleTotalDonations - ledger.rawDonationsLastSeen);
+			const receivedBeforeLatestReset = Math.max(0, ledger.cycleTotalDonationsReceived - ledger.rawDonationsReceivedLastSeen);
+			const donations = openingOnly ? ledger.cycleTotalDonations : Math.min(donationsBeforeLatestReset, previousLedger ? previousLedger.rawDonationsLastSeen : 0);
+			const received = openingOnly ? ledger.cycleTotalDonationsReceived : Math.min(receivedBeforeLatestReset, previousLedger ? previousLedger.rawDonationsReceivedLastSeen : 0);
+			if (!openingOnly && donationsBeforeLatestReset > donations) summary.playersWithUnresolvedOpeningBalance++;
+			if (!donations && !received) continue;
+
+			ledger.cycleTotalDonations -= donations;
+			ledger.cycleTotalDonationsReceived -= received;
+			if (openingOnly) {
+				ledger.rawDonationsLastSeen = 0;
+				ledger.rawDonationsReceivedLastSeen = 0;
+			}
+			ledger.rolloverCorrected = true;
+			summary.correctedPlayerCount++;
+			summary.donationsRemoved += donations;
+			summary.donationsReceivedRemoved += received;
+			writes.push({ path: buildDonationRefreshSeasonTagPath_(seasonId, tag), payload: encodeFirebaseObjectKeysRecursive_(entry) });
+		}
+		if (!summary.matchedPlayerCount) throw new Error("No donation ledgers match the specified opening capture.");
+		if (!dryRun && writes.length) {
+			const updatedAt = new Date().toISOString();
+			writes.push({ path: buildDonationRefreshSeasonPath_(seasonId, "meta"), payload: encodeFirebaseObjectKeysRecursive_(Object.assign({}, overlay.meta, { updatedAt: updatedAt })) });
+			writes.push({ path: currentPath, payload: encodeFirebaseObjectKeysRecursive_(Object.assign({}, current, { updatedAt: updatedAt })) });
+			markDonationPublicationRecovery_(seasonId, "canonical-write-pending-enqueue");
+			firebaseBatchPutJson_(writes, { disableFallback: true });
+			summary.publicDonationPayloadChanged = true;
+			summary.writtenAt = updatedAt;
+		}
+		return summary;
+	});
+	return dryRun ? result : enqueuePendingDonationRefreshSeasons_(result, "donation-rollover-repair");
 }
 
 function isDonationRefreshEnabled_() {

@@ -33,6 +33,8 @@ function runAdminApiMethod_(methodNameRaw, argsRaw) {
 			return setDonationRefreshEnabled(args[0], args[1]);
 		case "runDonationRefreshNow":
 			return runDonationRefreshNow(args[0]);
+		case "repairDonationRefreshRollover":
+			return repairDonationRefreshRollover(args[0], args[1]);
 		case "testClanConnection":
 			return testClanConnection(args[0], args[1], args[2]);
 		case "refreshAllRosters":
