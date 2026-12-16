@@ -6,3 +6,4 @@ node_modules/
 _cloudflare_remote_metadata/
 _cloudflare_worker_import/
 .cloudflare-worker-summary.json
+/cloudflarePages/indexnow-*.txt

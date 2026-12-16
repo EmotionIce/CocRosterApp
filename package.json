@@ -6,6 +6,9 @@
     "wrangler": "^4.107.0"
   },
   "scripts": {
+    "preworker:check": "node indexnow.mjs prepare",
+    "preworker:deploy": "node indexnow.mjs prepare",
+    "indexnow": "node indexnow.mjs submit",
     "worker:status": "wrangler deployments status --name turtlecoc",
     "worker:dev": "wrangler dev --config wrangler.jsonc",
     "worker:check": "wrangler deploy --config wrangler.jsonc --dry-run --strict --keep-vars",

@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url>
-    <loc>https://turtle.qzz.io/</loc>
-    <lastmod>2026-07-22</lastmod>
-  </url>
+  <url><loc>https://turtle.qzz.io/</loc></url>
+  <url><loc>https://turtle.qzz.io/clan-finder</loc></url>
+  <url><loc>https://turtle.qzz.io/friendly-challenges</loc></url>
+  <url><loc>https://turtle.qzz.io/free-bases</loc></url>
+  <url><loc>https://turtle.qzz.io/cwl</loc></url>
+  <url><loc>https://turtle.qzz.io/hero-down-wars</loc></url>
+  <url><loc>https://turtle.qzz.io/returning-players</loc></url>
+  <url><loc>https://turtle.qzz.io/giveaways</loc></url>
+  <url><loc>https://turtle.qzz.io/faq</loc></url>
 </urlset>
