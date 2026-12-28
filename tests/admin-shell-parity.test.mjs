@@ -75,8 +75,8 @@ test("admin shells expose the optimistic workspace skeleton", () => {
     assert.equal((html.match(/id="adminWorkspaceSkeleton"/g) || []).length, 1, name);
     assert.match(html, /class="admin-workspace-skeleton hidden"/, name);
     assert.match(html, /Verifying admin access and loading the workspace\./, name);
-    assert.match(html, /admin\.js\?v=[^"]*20261206b-cwl-lineup/, name);
-    assert.match(html, /generator\.js\?v=[^"]*20261128a/, name);
+    assert.match(html, /admin\.js\?v=[^"]*20261228a-cwl-signups/, name);
+    assert.match(html, /generator\.js\?v=[^"]*20261228a/, name);
     assert.match(html, clientScript, name);
   }
 });
@@ -115,7 +115,7 @@ test("Cloudflare admin shells share the responsive command bar", () => {
     for (const icon of ["📥", "🔄", "🚀", "🌐"]) assert.ok(html.includes(icon), `${name} is missing ${icon}`);
     assert.match(html, /class="admin-command-footer hidden"/, name);
     assert.match(html, /@media \(max-width: 680px\)[\s\S]*?\.admin-command-tabs \{[\s\S]*?overflow-x: auto;/, name);
-    assert.match(html, /admin\.js\?v=20261206b-cwl-lineup/, name);
+    assert.match(html, /admin\.js\?v=20261228a-cwl-signups/, name);
     assert.equal((html.match(/id="publishState"/g) || []).length, 1, name);
     assert.equal((html.match(/id="publishStateTitle"/g) || []).length, 1, name);
     assert.equal((html.match(/id="publishStateDetail"/g) || []).length, 1, name);

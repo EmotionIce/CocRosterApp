@@ -1310,7 +1310,9 @@
   };
 
   const getCwlPreferenceLockState = (roster, playerTag) => {
-    const prep = isObj(roster && roster.cwlPreparation) ? roster.cwlPreparation : {};
+    if (!isObj(roster) || roster.trackingMode === "regularWar") return "";
+    const prep = isObj(roster.cwlPreparation) ? roster.cwlPreparation : {};
+    if (prep.enabled !== true) return "";
     const lockStateByTag = isObj(prep.lockStateByTag) ? prep.lockStateByTag : {};
     const value = normalizeWhitespace(lockStateByTag[playerTag]);
     return value === "lockedIn" || value === "lockedOut" ? value : "";

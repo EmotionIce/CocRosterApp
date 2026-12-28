@@ -1492,3 +1492,49 @@ test("CWL prep distribution rejects duplicate tags before planning any move", ()
     /duplicate player tag: #DUP/i
   );
 });
+
+test("CWL preference planner and prep builder ignore stale locks on prep-disabled and regular-war rosters", () => {
+  const generator = loadGenerator();
+  const rosterData = {
+    rosterOrder: ["top", "low", "prepOff", "regular"],
+    rosters: [
+      {
+        id: "top", trackingMode: "cwl", cwlPreparation: makeCwlPrepConfig(1, 1),
+        main: [makeCwlPrepPlayer("#TOP")], subs: [], missing: [],
+      },
+      {
+        id: "low", trackingMode: "cwl", cwlPreparation: makeCwlPrepConfig(1, 1),
+        main: [makeCwlPrepPlayer("#LOW")], subs: [], missing: [],
+      },
+      {
+        id: "prepOff", trackingMode: "cwl",
+        cwlPreparation: { enabled: false, rosterSize: 5, lockStateByTag: { "#STALE1": "lockedIn" } },
+        main: [makeCwlPrepPlayer("#STALE1")], subs: [], missing: [],
+      },
+      {
+        id: "regular", trackingMode: "regularWar",
+        cwlPreparation: { enabled: true, rosterSize: 5, lockStateByTag: { "#STALE2": "lockedOut" } },
+        main: [makeCwlPrepPlayer("#STALE2")], subs: [], missing: [],
+      },
+    ],
+    cwlLeagueSignups: {
+      optionsByKey: {
+        top: { optionKey: "top", leagueKey: "champion-i", leagueName: "Champion I", targetRosterId: "top", rosterIds: ["top"] },
+      },
+      preferencesByTag: {
+        "#STALE1": { playerTag: "#STALE1", optionKey: "top", targetRosterId: "top", leagueKey: "champion-i", leagueName: "Champion I" },
+        "#STALE2": { playerTag: "#STALE2", optionKey: "top", targetRosterId: "top", leagueKey: "champion-i", leagueName: "Champion I" },
+      },
+    },
+  };
+
+  const preferencePlan = generator.planCwlLeaguePreferenceMoves({ rosterData });
+  assert.equal(preferencePlan.summary.conflictCount, 0);
+  assert.equal(preferencePlan.summary.validMoveCount, 2);
+
+  const distribution = generator.planCwlPrepRosterDistribution({ rosterData, strengthByTag: {} });
+  assert.equal(distribution.preferencePlan.summary.conflictCount, 0);
+  assert.equal(distribution.preferencePlan.summary.validMoveCount, 2);
+  assert.equal(distribution.finalRosterIdByTag["#STALE1"], "top");
+  assert.equal(distribution.finalRosterIdByTag["#STALE2"], "top");
+});

@@ -781,15 +781,26 @@ function resolveLeagueGroupForAutomaticTransition_(clanTagRaw, optionsRaw) {
 	if (cwlView && typeof cwlView === "object") {
 		const groupStates = Array.isArray(cwlView.groupStates) ? cwlView.groupStates : [];
 		const hasGroup = groupStates.length > 0;
+		let activeGroup = null;
+		for (let i = 0; i < groupStates.length; i++) {
+			const candidate = groupStates[i] && typeof groupStates[i] === "object" ? groupStates[i] : null;
+			if (candidate && isActiveWarState_(candidate.state)) {
+				activeGroup = candidate;
+				break;
+			}
+		}
+		const representativeGroup = activeGroup || (hasGroup && groupStates[0] && typeof groupStates[0] === "object" ? groupStates[0] : null);
+		const resolvedState = representativeGroup ? normalizeWarState_(representativeGroup.state) : "";
+		const resolvedRawState = representativeGroup ? String(representativeGroup.state || "") : "";
 		return {
 			ok: hasGroup && !(cwlView.freshness && cwlView.freshness.discoveryIncomplete),
 			source: "cwlCoordinator",
-			state: hasGroup ? "inwar" : "",
-			rawState: hasGroup ? "inWar" : "",
+			state: resolvedState,
+			rawState: resolvedRawState,
 			clanFound: hasGroup,
 			isMalformed: false,
 			leaguegroup: {
-				state: hasGroup ? "inwar" : "",
+				state: resolvedState,
 				clanFound: hasGroup,
 				isMalformed: false,
 				warTags: cwlView.currentWar && cwlView.currentWar.warTag ? [cwlView.currentWar.warTag] : [],

@@ -621,17 +621,28 @@ function getCwlLeagueSignupOptions(payloadRaw, secretOrPasswordRaw) {
 	const snapshot = readActiveRosterLayoutSnapshot_();
 	const rosterData = snapshot && snapshot.rosterData ? snapshot.rosterData : {};
 	const signupOptionsResult = buildCwlLeagueSignupOptionsResultFromRosterData_(rosterData, { fetchMissing: parsed.payload.fetchMissing !== false });
+	const isCompleteSnapshot = signupOptionsResult.options.length > 0 && signupOptionsResult.diagnostics.skippedRosters.length === 0;
+	let didWrite = false;
 	const signups = withCwlLeagueSignupWriteLock_(function () {
 		const current = readActiveCwlLeagueSignups_();
-		const nowIso = new Date().toISOString();
-		if (!current.signupId) current.signupId = buildCwlLeagueSignupId_();
-		current.optionsByKey = buildCwlLeagueSignupOptionsByOptionKey_(signupOptionsResult.options);
-		current.optionsByLeagueKey = buildCwlLeagueSignupOptionsByLeagueKey_(signupOptionsResult.options);
-		current.optionSnapshotUpdatedAt = nowIso;
-		if (!current.updatedAt) current.updatedAt = nowIso;
-		return writeActiveCwlLeagueSignups_(current);
+		if (isCompleteSnapshot) {
+			const nowIso = new Date().toISOString();
+			if (!current.signupId) current.signupId = buildCwlLeagueSignupId_();
+			current.optionsByKey = buildCwlLeagueSignupOptionsByOptionKey_(signupOptionsResult.options);
+			current.optionsByLeagueKey = buildCwlLeagueSignupOptionsByLeagueKey_(signupOptionsResult.options);
+			current.optionSnapshotUpdatedAt = nowIso;
+			if (!current.updatedAt) current.updatedAt = nowIso;
+			didWrite = true;
+			return writeActiveCwlLeagueSignups_(current);
+		}
+		if (!current.signupId) {
+			current.signupId = buildCwlLeagueSignupId_();
+			didWrite = true;
+			return writeActiveCwlLeagueSignups_(current);
+		}
+		return current;
 	});
-	enqueueActiveCwlLeagueSignupsAfterMutation_("cwl-signup-options-refresh");
+	if (didWrite) enqueueActiveCwlLeagueSignupsAfterMutation_("cwl-signup-options-refresh");
 	return {
 		ok: true,
 		signupId: signups.signupId,
@@ -654,7 +665,7 @@ function setCwlLeaguePreference(payloadRaw, secretOrPasswordRaw) {
 		const signups = readActiveCwlLeagueSignups_();
 		const signupId = sanitizeCwlSignupText_(payload.signupId, 40);
 		if (!signupId || signupId !== signups.signupId) {
-			throw new Error("This CWL league signup message is no longer active. Please use the latest signup message.");
+			throw createRosterBackendError_("CWL_SIGNUP_NOT_ACTIVE", "This CWL league signup message is no longer active. Please use the latest signup message.");
 		}
 		assertCwlPreferencePlayerLinkedToDiscord_(playerTag, {
 			id: discordId,
@@ -675,9 +686,6 @@ function setCwlLeaguePreference(payloadRaw, secretOrPasswordRaw) {
 		if (existing && existingHasPreference) {
 			if (!existingDiscordId || existingDiscordId !== discordId) {
 				throw createRosterBackendError_("CWL_PREFERENCE_NOT_OWNER", "This CWL league preference belongs to another Discord user.");
-			}
-			if (!allowChange) {
-				throw createRosterBackendError_("CWL_PREFERENCE_EXISTS", "This player tag already has an active CWL league preference.");
 			}
 		}
 		const storedOptionKeys = Object.keys(signups.optionsByKey || {});
@@ -705,6 +713,9 @@ function setCwlLeaguePreference(payloadRaw, secretOrPasswordRaw) {
 				previousPreference: existing,
 				preferenceCount: Object.keys(signups.preferencesByTag || {}).length,
 			};
+		}
+		if (existing && existingHasPreference && !allowChange) {
+			throw createRosterBackendError_("CWL_PREFERENCE_EXISTS", "This player tag already has an active CWL league preference.");
 		}
 		const action = existing && existingHasPreference ? "changed" : "created";
 		const targetRosterId = getCwlSignupOptionTargetRosterId_(selected);
@@ -844,14 +855,42 @@ function getCwlLeagueSignupContextForDiscordUser(payloadRaw, secretOrPasswordRaw
 		globalName: payload.discordGlobalName,
 		displayName: payload.discordDisplayName,
 	};
-	const preferences = buildCwlLeaguePreferencesForDiscordId_(signups, discordId);
+	const linkedAccounts = readSeasonEventLinkedAccountsForDiscordUser_(discordUser);
+	const ownPreferences = buildCwlLeaguePreferencesForDiscordId_(signups, discordId);
+	const preferences = ownPreferences.slice();
+	const seenTags = {};
+	for (let i = 0; i < ownPreferences.length; i++) {
+		const ownTag = normalizeTag_(ownPreferences[i] && ownPreferences[i].playerTag);
+		if (ownTag) seenTags[ownTag] = true;
+	}
+	const preferencesByTag = signups.preferencesByTag || {};
+	for (let i = 0; i < linkedAccounts.length; i++) {
+		const account = linkedAccounts[i] && typeof linkedAccounts[i] === "object" ? linkedAccounts[i] : {};
+		const tag = normalizeTag_(account.tag || account.playerTag);
+		if (!tag || seenTags[tag]) continue;
+		const existing = preferencesByTag[tag];
+		if (!existing || typeof existing !== "object") continue;
+		seenTags[tag] = true;
+		preferences.push({
+			playerTag: normalizeTag_(existing.playerTag || tag),
+			playerName: sanitizeCwlSignupText_(existing.playerName, 80),
+			optionKey: normalizeCwlSignupOptionKey_(existing.optionKey || existing.optionId || existing.choiceKey),
+			leagueKey: normalizeCwlSignupLeagueKey_(existing.leagueKey || existing.leagueName),
+			leagueName: sanitizeCwlSignupText_(existing.leagueName, 80),
+			targetRosterId: sanitizeCwlSignupText_(existing.targetRosterId || existing.rosterId, 80),
+			targetRosterTitle: sanitizeCwlSignupText_(existing.targetRosterTitle || existing.rosterTitle, 80),
+			targetClanTag: normalizeTag_(existing.targetClanTag || existing.clanTag),
+			targetClanName: sanitizeCwlSignupText_(existing.targetClanName || existing.clanName, 80),
+			discordId: sanitizeDiscordIdValue_(existing.discordId),
+		});
+	}
 	return {
 		ok: true,
 		signupId: signups.signupId,
 		options: options,
-		linkedAccounts: readSeasonEventLinkedAccountsForDiscordUser_(discordUser),
+		linkedAccounts: linkedAccounts,
 		preferences: preferences,
-		preferenceCount: preferences.length,
+		preferenceCount: ownPreferences.length,
 		updatedAt: signups.updatedAt || "",
 	};
 }

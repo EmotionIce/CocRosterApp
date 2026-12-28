@@ -4082,6 +4082,25 @@
     return out;
   };
 
+  // Build lossless reserve tag map (missing section + clan-absent markers).
+  const buildCwlPreparationReserveTagSetLocal_ = (roster, prepRaw) => {
+    const rosterSafe = roster && typeof roster === "object" ? roster : {};
+    const prep = prepRaw && typeof prepRaw === "object" ? prepRaw : (rosterSafe.cwlPreparation && typeof rosterSafe.cwlPreparation === "object" ? rosterSafe.cwlPreparation : {});
+    const out = {};
+    const missingPlayers = Array.isArray(rosterSafe.missing) ? rosterSafe.missing : [];
+    for (let i = 0; i < missingPlayers.length; i++) {
+      const tag = normalizeTag(missingPlayers[i] && missingPlayers[i].tag);
+      if (tag) out[tag] = true;
+    }
+    const clanAbsentTagSet = prep && prep.clanAbsentTagSet && typeof prep.clanAbsentTagSet === "object" ? prep.clanAbsentTagSet : {};
+    const absentTags = Object.keys(clanAbsentTagSet);
+    for (let i = 0; i < absentTags.length; i++) {
+      const tag = normalizeTag(absentTags[i]);
+      if (tag && toBoolFlag(clanAbsentTagSet[absentTags[i]])) out[tag] = true;
+    }
+    return out;
+  };
+
   // Get roster CWL preparation local.
   const getRosterCwlPreparationLocal_ = (roster, optionsRaw) => {
     const rosterSafe = roster && typeof roster === "object" ? roster : null;
@@ -4341,7 +4360,11 @@
         if (!tag || (targetRole !== "main" && targetRole !== "sub")) {
           throw new Error("CWL roster build role plan is missing " + (tag || "a player tag") + ".");
         }
-        if (!meetsCwlPreparationRequirementsLocal_(entry && entry.playerStats, prep.requirements)) {
+        const strengthByTag = options.strengthByTag && typeof options.strengthByTag === "object" && !Array.isArray(options.strengthByTag)
+          ? options.strengthByTag
+          : null;
+        const eligibilityStats = (strengthByTag && strengthByTag[tag]) || (entry && entry.playerStats);
+        if (!meetsCwlPreparationRequirementsLocal_(eligibilityStats, prep.requirements)) {
           throw new Error("CWL roster build role plan kept ineligible player " + tag + ".");
         }
         if (targetRole === "main") {
@@ -4448,7 +4471,8 @@
     const rawSourcePrep = source.cwlPreparation && typeof source.cwlPreparation === "object"
       ? source.cwlPreparation
       : null;
-    const rawSourceLock = rawSourcePrep && rawSourcePrep.lockStateByTag && typeof rawSourcePrep.lockStateByTag === "object"
+    const sourcePrepWasActive = getRosterTrackingMode(source) === "cwl" && !!(rawSourcePrep && rawSourcePrep.enabled === true);
+    const rawSourceLock = sourcePrepWasActive && rawSourcePrep.lockStateByTag && typeof rawSourcePrep.lockStateByTag === "object"
       ? toStr(rawSourcePrep.lockStateByTag[playerTag]).trim()
       : "";
     const sourceLock = rawSourceLock === "lockedIn" || rawSourceLock === "lockedOut" ? rawSourceLock : "";
@@ -4516,7 +4540,7 @@
     const previousTag = normalizeTag(previousTagRaw);
     const nextTag = normalizeTag(nextTagRaw);
     if (!previousTag || !nextTag || previousTag === nextTag) return;
-    const prep = getRosterCwlPreparationLocal_(rosterSafe, { keepWhenEmpty: true, enforceLockedInLimit: true });
+    const prep = getRosterCwlPreparationLocal_(rosterSafe, { keepWhenEmpty: true, enforceLockedInLimit: false });
     if (!prep) return;
     if (prep.lockStateByTag && typeof prep.lockStateByTag === "object") {
       const current = prep.lockStateByTag[previousTag];
@@ -4663,10 +4687,11 @@
     if (!rosterSafe) return null;
     const trackingMode = getRosterTrackingMode(rosterSafe);
     if (trackingMode !== "cwl") return null;
-    const prep = getRosterCwlPreparationLocal_(rosterSafe, { keepWhenEmpty: true, enforceLockedInLimit: true });
+    const prep = getRosterCwlPreparationLocal_(rosterSafe, { keepWhenEmpty: true, enforceLockedInLimit: false });
     if (!prep) return null;
     const lockStateByTag = prep.lockStateByTag && typeof prep.lockStateByTag === "object" ? prep.lockStateByTag : {};
-    const lockTags = Object.keys(lockStateByTag);
+    const reserveTagSet = buildCwlPreparationReserveTagSetLocal_(rosterSafe, prep);
+    const lockTags = Object.keys(lockStateByTag).filter((tag) => !reserveTagSet[normalizeTag(tag)]);
     const lockedInCount = lockTags.filter((tag) => lockStateByTag[tag] === "lockedIn").length;
     const lockedOutCount = lockTags.filter((tag) => lockStateByTag[tag] === "lockedOut").length;
     const filledMainCount = Array.isArray(rosterSafe.main) ? rosterSafe.main.length : 0;
@@ -4705,7 +4730,7 @@
     if (enabled && getRosterTrackingMode(roster) !== "cwl") {
       throw new Error(CWL_PREPARATION_WARNING_SWITCH_TO_CWL);
     }
-    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: true }) || {
+    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: false }) || {
       enabled: false,
       rosterSize: getInitialPreparationRosterSizeForEnableLocal_(roster),
       distributionMode: "subs",
@@ -4754,7 +4779,7 @@
     if (getRosterTrackingMode(roster) !== "cwl") {
       throw new Error(CWL_PREPARATION_WARNING_SWITCH_TO_CWL);
     }
-    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: true });
+    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: false });
     if (!prep || !prep.enabled) {
       throw new Error("Enable CWL Preparation Mode first.");
     }
@@ -4767,7 +4792,8 @@
       prep.rosterSize
     );
     const lockStateByTag = prep.lockStateByTag && typeof prep.lockStateByTag === "object" ? prep.lockStateByTag : {};
-    const lockedInCount = Object.keys(lockStateByTag).filter((tag) => lockStateByTag[tag] === "lockedIn").length;
+    const reserveTagSet = buildCwlPreparationReserveTagSetLocal_(roster, prep);
+    const lockedInCount = Object.keys(lockStateByTag).filter((tag) => lockStateByTag[tag] === "lockedIn" && !reserveTagSet[normalizeTag(tag)]).length;
     if (lockedInCount > nextSize) {
       throw new Error("Cannot set " + nextSize + "v" + nextSize + ": locked-In players (" + lockedInCount + ") exceed roster size.");
     }
@@ -4784,7 +4810,7 @@
     const roster = getRosterById(rosterId);
     if (!roster) throw new Error("Roster not found: " + rosterId);
     if (getRosterTrackingMode(roster) !== "cwl") throw new Error(CWL_PREPARATION_WARNING_SWITCH_TO_CWL);
-    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: true });
+    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: false });
     if (!prep || !prep.enabled) throw new Error("Enable CWL Preparation Mode first.");
     const mode = toStr(modeRaw).trim().toLowerCase() === "fill" ? "fill" : "subs";
     const maxSubstituteCount = Math.max(0, CWL_PREPARATION_MAX_ROSTER_SIZE - prep.rosterSize);
@@ -4808,7 +4834,7 @@
     const roster = getRosterById(rosterId);
     if (!roster) throw new Error("Roster not found: " + rosterId);
     if (getRosterTrackingMode(roster) !== "cwl") throw new Error(CWL_PREPARATION_WARNING_SWITCH_TO_CWL);
-    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: true });
+    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: false });
     if (!prep || !prep.enabled) throw new Error("Enable CWL Preparation Mode first.");
     prep.requirements = sanitizeCwlPreparationRequirementsLocal_(requirementsRaw);
     roster.cwlPreparation = prep;
@@ -4826,7 +4852,7 @@
     if (getRosterTrackingMode(roster) !== "cwl") {
       throw new Error(CWL_PREPARATION_WARNING_SWITCH_TO_CWL);
     }
-    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: true });
+    const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: false });
     if (!prep || !prep.enabled) {
       throw new Error("Enable CWL Preparation Mode first.");
     }
@@ -4835,10 +4861,12 @@
       ? "lockedIn"
       : (nextStateValue === "lockedout" ? "lockedOut" : "auto");
     const lockStateByTag = prep.lockStateByTag && typeof prep.lockStateByTag === "object" ? prep.lockStateByTag : {};
+    const reserveTagSet = buildCwlPreparationReserveTagSetLocal_(roster, prep);
     const currentState = toStr(lockStateByTag[playerTag]).trim();
     if (normalizedNextState === "lockedIn") {
-      const lockedInCount = Object.keys(lockStateByTag).filter((tag) => lockStateByTag[tag] === "lockedIn").length;
-      const nextLockedInCount = currentState === "lockedIn" ? lockedInCount : (lockedInCount + 1);
+      const lockedInCount = Object.keys(lockStateByTag).filter((tag) => lockStateByTag[tag] === "lockedIn" && !reserveTagSet[normalizeTag(tag)]).length;
+      const isAlreadyCounted = currentState === "lockedIn" && !reserveTagSet[playerTag];
+      const nextLockedInCount = isAlreadyCounted || reserveTagSet[playerTag] ? lockedInCount : (lockedInCount + 1);
       if (nextLockedInCount > prep.rosterSize) {
         throw new Error("Cannot lock In: locked-In players would exceed roster size (" + prep.rosterSize + ").");
       }
@@ -4850,7 +4878,13 @@
     }
     prep.lockStateByTag = lockStateByTag;
     roster.cwlPreparation = prep;
-    applyCwlPreparationRebalanceLocal_(roster, { enforceLockedInLimit: true, recordAppliedAt: false });
+    const remainingActiveLockedInCount = Object.keys(lockStateByTag).filter((tag) => lockStateByTag[tag] === "lockedIn" && !reserveTagSet[normalizeTag(tag)]).length;
+    if (remainingActiveLockedInCount <= prep.rosterSize) {
+      applyCwlPreparationRebalanceLocal_(roster, { enforceLockedInLimit: true, recordAppliedAt: false });
+    } else {
+      reindexRoster(roster);
+      reconcileCwlPreparationAssignmentsLocal_(roster);
+    }
     return getRosterPreparationSummaryLocal_(roster);
   };
 
@@ -4938,7 +4972,9 @@
     const roster = rosterRaw && typeof rosterRaw === "object" ? rosterRaw : null;
     const playerTag = normalizeTag(playerTagRaw);
     if (!roster || !playerTag) return "";
+    if (getRosterTrackingMode(roster) !== "cwl") return "";
     const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: false });
+    if (!prep || prep.enabled !== true) return "";
     const lockState = prep && prep.lockStateByTag && typeof prep.lockStateByTag === "object"
       ? toStr(prep.lockStateByTag[playerTag]).trim()
       : "";
@@ -5111,7 +5147,8 @@
       ensureRosterArrays(roster);
       const rosterId = toStr(roster.id).trim();
       const prep = roster.cwlPreparation && typeof roster.cwlPreparation === "object" ? roster.cwlPreparation : {};
-      const rosterLockStateByTag = prep.lockStateByTag && typeof prep.lockStateByTag === "object"
+      const prepActive = getRosterTrackingMode(roster) === "cwl" && prep.enabled === true;
+      const rosterLockStateByTag = prepActive && prep.lockStateByTag && typeof prep.lockStateByTag === "object"
         ? prep.lockStateByTag
         : {};
       const sections = [
@@ -5230,20 +5267,39 @@
   // Score every player against one shared prep context before cross-roster
   // moves, keeping adjacent-league comparisons deterministic and comparable.
   const buildCwlPrepStrengthByTagLocal_ = () => {
+    const signupRoot = state.lastRosterData && state.lastRosterData.cwlLeagueSignups && typeof state.lastRosterData.cwlLeagueSignups === "object"
+      ? state.lastRosterData.cwlLeagueSignups
+      : {};
+    const rawPreferencesByTag = signupRoot.preferencesByTag && typeof signupRoot.preferencesByTag === "object" && !Array.isArray(signupRoot.preferencesByTag)
+      ? signupRoot.preferencesByTag
+      : {};
+    const preferredTagSet = {};
+    for (const rawTag of Object.keys(rawPreferencesByTag)) {
+      const prefTag = normalizeTag(rawTag);
+      if (prefTag) preferredTagSet[prefTag] = true;
+    }
     const out = {};
     const entries = [];
     const rosters = getRosters();
     for (let rosterIndex = 0; rosterIndex < rosters.length; rosterIndex++) {
       const roster = rosters[rosterIndex];
-      if (!isCwlPreparationActiveLocal_(roster)) continue;
-      const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: false });
-      const clanAbsentTagSet = prep && prep.clanAbsentTagSet && typeof prep.clanAbsentTagSet === "object"
-        ? prep.clanAbsentTagSet
-        : {};
-      const activePoolEntries = getRosterPoolEntriesForPreparationLocal_(roster).filter((entry) => {
-        const tag = normalizeTag(entry && entry.tag);
-        return !!tag && entry.sourceSection !== "missing" && !clanAbsentTagSet[tag];
-      });
+      let activePoolEntries = [];
+      if (isCwlPreparationActiveLocal_(roster)) {
+        const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: false });
+        const clanAbsentTagSet = prep && prep.clanAbsentTagSet && typeof prep.clanAbsentTagSet === "object"
+          ? prep.clanAbsentTagSet
+          : {};
+        activePoolEntries = getRosterPoolEntriesForPreparationLocal_(roster).filter((entry) => {
+          const tag = normalizeTag(entry && entry.tag);
+          return !!tag && entry.sourceSection !== "missing" && !clanAbsentTagSet[tag];
+        });
+      } else {
+        activePoolEntries = getRosterPoolEntriesForPreparationLocal_(roster).filter((entry) => {
+          const tag = normalizeTag(entry && entry.tag);
+          return !!tag && entry.sourceSection !== "missing" && !!preferredTagSet[tag];
+        });
+      }
+      if (!activePoolEntries.length) continue;
       const ranking = buildCwlPreparationRankingLocal_(roster, { poolEntries: activePoolEntries });
       const ranked = Array.isArray(ranking.ranked) ? ranking.ranked : [];
       for (let rankIndex = 0; rankIndex < ranked.length; rankIndex++) {
@@ -5366,6 +5422,7 @@
           enforceLockedInLimit: true,
           recordAppliedAt: true,
           targetRoleByTag: distributionPlan.finalRoleByTag,
+          strengthByTag,
         });
       }
       assertCwlPrepDistributionPlanAppliedLocal_(distributionPlan, strengthByTag);
@@ -5455,7 +5512,7 @@
     try {
       const removed = list.splice(loc.index, 1);
       if (!removed.length) throw new Error("Failed to remove player: " + playerTag);
-      const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: true });
+      const prep = getRosterCwlPreparationLocal_(roster, { keepWhenEmpty: true, enforceLockedInLimit: false });
       if (prep && prep.lockStateByTag && Object.prototype.hasOwnProperty.call(prep.lockStateByTag, playerTag)) {
         delete prep.lockStateByTag[playerTag];
         roster.cwlPreparation = prep;
@@ -5613,7 +5670,7 @@
         excludeAsSwapSource: false,
       };
       targetList.push(nextPlayer);
-      const prep = getRosterCwlPreparationLocal_(targetRoster, { keepWhenEmpty: true, enforceLockedInLimit: true });
+      const prep = getRosterCwlPreparationLocal_(targetRoster, { keepWhenEmpty: true, enforceLockedInLimit: false });
       if (prep && prep.enabled && getRosterTrackingMode(targetRoster) === "cwl") {
         if (!prep.assignedTagSet || typeof prep.assignedTagSet !== "object") prep.assignedTagSet = {};
         if (!prep.excludedTagSet || typeof prep.excludedTagSet !== "object") prep.excludedTagSet = {};
@@ -7570,11 +7627,27 @@
     if (!nextRosterData || !Array.isArray(nextRosterData.rosters)) {
       throw new Error("Sync returned invalid roster data.");
     }
+    const previousCwlLeagueSignups = state.cwlLeagueSignupsAvailable &&
+      state.lastRosterData &&
+      state.lastRosterData.cwlLeagueSignups &&
+      typeof state.lastRosterData.cwlLeagueSignups === "object" &&
+      !Array.isArray(state.lastRosterData.cwlLeagueSignups)
+        ? cloneJson(state.lastRosterData.cwlLeagueSignups)
+        : null;
+    if (
+      state.cwlLeagueSignupsAvailable &&
+      previousCwlLeagueSignups &&
+      !(nextRosterData.cwlLeagueSignups && typeof nextRosterData.cwlLeagueSignups === "object" && !Array.isArray(nextRosterData.cwlLeagueSignups))
+    ) {
+      attachAuthenticatedCwlLeagueSignupsV2_(nextRosterData, previousCwlLeagueSignups);
+    }
     state.lastRosterData = nextRosterData;
     normalizeRosterOrderInData_(state.lastRosterData);
     reindexAllRosters();
     reconcileAllActiveCwlPreparationAssignmentsLocal_();
     normalizeAllRosterPublicLineupProjectionsLocal_();
+    clearCwlPreferenceApplySummary_();
+    clearCwlPrepDistributionSummary_();
     syncPublicConfigEditorFromState_({ preserveStatus: true });
     renderPreviewFromState();
     notifyRosterDataChanged_();
@@ -8179,6 +8252,10 @@
       const res = await runServerMethod("refreshAllRosters", [requestRosterData, state.password]);
       if (!res || !res.rosterData || !Array.isArray(res.rosterData.rosters)) {
         throw new Error("Refresh all returned invalid roster data.");
+      }
+      if (res.cwlLeagueSignups && typeof res.cwlLeagueSignups === "object" && res.cwlLeagueSignups.ok === true) {
+        const refreshedSignups = applyAdminCwlLeagueSignupsSectionV2_(res.cwlLeagueSignups);
+        attachAuthenticatedCwlLeagueSignupsV2_(res.rosterData, refreshedSignups);
       }
       applyServerSyncedPreview(res.rosterData, "");
 

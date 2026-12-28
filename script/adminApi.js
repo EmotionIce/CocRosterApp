@@ -1598,5 +1598,10 @@ function refreshAllRosters(rosterData, password, optionsRaw) {
 	if (runResult && runResult.skipped) {
 		throw new Error("Refresh all was skipped.");
 	}
+	if (runResult && typeof runResult === "object") {
+		runResult.cwlLeagueSignups = settleAdminWorkspaceBootstrapSection_(function () {
+			return readActiveCwlLeagueSignups_();
+		});
+	}
 	return runResult;
 }

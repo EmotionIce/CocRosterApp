@@ -380,3 +380,198 @@ test("one-click build verifies planner main, sub, and total targets after applyi
     "Expected exact player conservation and placement checks after hard count checks",
   );
 });
+
+test("applyServerSyncedPreview preserves loaded CWL signups when synced rosterData omits them", () => {
+  const executableSource = [
+    extractTopLevelConst("attachAuthenticatedCwlLeagueSignupsV2_"),
+    extractTopLevelConst("applyServerSyncedPreview"),
+    "applyServerSyncedPreview",
+  ].join("\n");
+  const state = {
+    cwlLeagueSignupsAvailable: true,
+    lastRosterData: {
+      rosters: [{ id: "top", main: [], subs: [], missing: [] }],
+      cwlLeagueSignups: {
+        signupId: "signup-keep",
+        preferencesByTag: { "#ALPHA": { playerTag: "#ALPHA", leagueKey: "champion-i", leagueName: "Champion I" } },
+      },
+    },
+  };
+  let clearedPrefSummary = 0;
+  let clearedPrepSummary = 0;
+  const apply = vm.runInNewContext(executableSource, {
+    state,
+    cloneJson: (value) => JSON.parse(JSON.stringify(value)),
+    normalizeRosterOrderInData_: () => {},
+    reindexAllRosters: () => {},
+    reconcileAllActiveCwlPreparationAssignmentsLocal_: () => {},
+    normalizeAllRosterPublicLineupProjectionsLocal_: () => {},
+    clearCwlPreferenceApplySummary_: () => { clearedPrefSummary++; },
+    clearCwlPrepDistributionSummary_: () => { clearedPrepSummary++; },
+    syncPublicConfigEditorFromState_: () => {},
+    renderPreviewFromState: () => {},
+    notifyRosterDataChanged_: () => {},
+    markReportStale: () => {},
+    markPreviewDirty_: () => {},
+    setStatus: () => {},
+  });
+
+  apply({ rosters: [{ id: "top", main: [{ tag: "#ALPHA", th: 17 }], subs: [], missing: [] }] }, "Synced");
+
+  assert.equal(state.lastRosterData.cwlLeagueSignups.signupId, "signup-keep");
+  assert.equal(state.lastRosterData.cwlLeagueSignups.preferencesByTag["#ALPHA"].leagueKey, "champion-i");
+  assert.equal(clearedPrefSummary, 1);
+  assert.equal(clearedPrepSummary, 1);
+});
+
+test("CWL prep summary and recovery controls handle returning Locked-In reserves without throwing", () => {
+  const executableSource = [
+    extractTopLevelConst("buildCwlPreparationReserveTagSetLocal_"),
+    extractTopLevelConst("getRosterPreparationSummaryLocal_"),
+    extractTopLevelConst("adjustRosterPreparationSizeLocal_"),
+    extractTopLevelConst("setPlayerPreparationLockStateLocal_"),
+    "({ summary: getRosterPreparationSummaryLocal_, resize: adjustRosterPreparationSizeLocal_, setLock: setPlayerPreparationLockStateLocal_ })",
+  ].join("\n");
+  const roster = {
+    id: "top",
+    trackingMode: "cwl",
+    main: Array.from({ length: 6 }, (_, i) => ({ tag: `#P${i + 1}`, th: 17 })),
+    subs: [],
+    missing: [{ tag: "#RES", th: 17 }],
+    cwlPreparation: {
+      enabled: true,
+      rosterSize: 5,
+      distributionMode: "subs",
+      substituteCount: 1,
+      requirements: {},
+      lockStateByTag: {
+        "#P1": "lockedIn",
+        "#P2": "lockedIn",
+        "#P3": "lockedIn",
+        "#P4": "lockedIn",
+        "#P5": "lockedIn",
+        "#P6": "lockedIn",
+        "#RES": "lockedIn",
+      },
+      assignedTagSet: {},
+      excludedTagSet: {},
+      clanAbsentTagSet: {},
+    },
+  };
+  let rebalanced = 0;
+  const api = vm.runInNewContext(executableSource, {
+    CWL_PREPARATION_MIN_ROSTER_SIZE: 5,
+    CWL_PREPARATION_MAX_ROSTER_SIZE: 50,
+    CWL_PREPARATION_ROSTER_SIZE_STEP: 5,
+    CWL_PREPARATION_WARNING_SWITCH_TO_CWL: "switch",
+    toStr: (value) => value == null ? "" : String(value),
+    toBoolFlag: (value) => value === true,
+    normalizeTag: (value) => String(value || "").trim().toUpperCase(),
+    getRosterById: () => roster,
+    getRosterTrackingMode: () => "cwl",
+    getRosterCwlPreparationLocal_: (target, options) => {
+      if (options && options.enforceLockedInLimit !== false) {
+        throw new Error("should read prep without enforceLockedInLimit");
+      }
+      return target.cwlPreparation;
+    },
+    sanitizeCwlPreparationRequirementsLocal_: (req) => req || {},
+    formatCwlPreparationRequirementsLocal_: () => "Limits off",
+    normalizePreparationRosterSizeLocal_: (value) => Math.max(5, Math.min(50, Math.floor(Number(value) / 5) * 5)),
+    applyCwlPreparationRebalanceLocal_: () => { rebalanced++; },
+    reindexRoster: () => {},
+    reconcileCwlPreparationAssignmentsLocal_: () => {},
+  });
+
+  const before = api.summary(roster);
+  assert.equal(before.lockedInCount, 6);
+
+  const unlocked = api.setLock("top", "#P6", "auto");
+  assert.equal(unlocked.lockedInCount, 5);
+  assert.equal(rebalanced, 1);
+
+  roster.cwlPreparation.lockStateByTag["#P6"] = "lockedIn";
+  const resized = api.resize("top", 1);
+  assert.equal(resized.rosterSize, 10);
+  assert.equal(rebalanced, 2);
+});
+
+test("buildCwlPrepStrengthByTagLocal_ scores incoming non-prep voters and rebalance uses passed strengthByTag", () => {
+  const executableSource = [
+    extractTopLevelConst("buildCwlPrepStrengthByTagLocal_"),
+    extractTopLevelConst("applyCwlPreparationRebalanceLocal_"),
+    "({ buildStrength: buildCwlPrepStrengthByTagLocal_, rebalance: applyCwlPreparationRebalanceLocal_ })",
+  ].join("\n");
+  const prepRoster = {
+    id: "top",
+    trackingMode: "cwl",
+    main: [{ tag: "#TOP", th: 17 }],
+    subs: [],
+    missing: [],
+    cwlPreparation: { enabled: true, rosterSize: 5, requirements: { minTownHall: 16 }, lockStateByTag: {}, assignedTagSet: {}, excludedTagSet: {}, clanAbsentTagSet: {} },
+  };
+  const nonPrepRoster = {
+    id: "regular",
+    trackingMode: "regularWar",
+    main: [{ tag: "#VOTER", th: 17 }, { tag: "#OTHER", th: 12 }],
+    subs: [],
+    missing: [],
+  };
+  const state = {
+    lastRosterData: {
+      rosters: [prepRoster, nonPrepRoster],
+      cwlLeagueSignups: {
+        preferencesByTag: { "#VOTER": { playerTag: "#VOTER", targetRosterId: "top" } },
+      },
+    },
+  };
+  const poolEntries = (roster) => [
+    ...roster.main.map((player, sourceOrder) => ({ tag: player.tag, player, sourceSection: "main", sourceOrder })),
+    ...roster.subs.map((player, i) => ({ tag: player.tag, player, sourceSection: "subs", sourceOrder: roster.main.length + i })),
+    ...roster.missing.map((player, i) => ({ tag: player.tag, player, sourceSection: "missing", sourceOrder: roster.main.length + roster.subs.length + i })),
+  ];
+  const api = vm.runInNewContext(executableSource, {
+    state,
+    CWL_PREPARATION_BENCH_CONFIG: {},
+    CWL_PREPARATION_MIN_ROSTER_SIZE: 5,
+    CWL_PREPARATION_ALGORITHM: "test",
+    getRosters: () => state.lastRosterData.rosters,
+    isCwlPreparationActiveLocal_: (r) => r.trackingMode === "cwl" && r.cwlPreparation && r.cwlPreparation.enabled,
+    getRosterCwlPreparationLocal_: (r) => r.cwlPreparation,
+    getRosterPoolEntriesForPreparationLocal_: poolEntries,
+    buildCwlPreparationRankingLocal_: (_r, opts) => ({
+      ranked: opts.poolEntries.map((entry) => ({
+        ...entry,
+        playerStats: { th: entry.player.th, countedAttacks: 1, resolvedWarDays: 1, missedAttacks: 0, attackOpportunities: 1, missedAttackRate: 0 },
+      })),
+      byTag: {},
+    }),
+    computeStrengthScoreLocal_: (stats) => ({ score: stats.th }),
+    normalizeTag: (v) => String(v || "").trim().toUpperCase(),
+    toStr: (v) => v == null ? "" : String(v),
+    toNonNegativeIntLocal_: (v) => Math.max(0, Math.floor(Number(v) || 0)),
+    clampNumberLocal_: (v, min, max) => Math.max(min, Math.min(max, v)),
+    ensureRosterArrays: () => {},
+    normalizePreparationRosterSizeLocal_: (v) => Number(v) || 5,
+    getInitialPreparationSubstituteCountLocal_: () => 0,
+    sanitizeCwlPreparationRequirementsLocal_: (req) => req || {},
+    sanitizeRosterCwlPreparationLocal_: (r) => r.cwlPreparation,
+    getRosterTrackingMode: (r) => r.trackingMode,
+    meetsCwlPreparationRequirementsLocal_: (stats, req) => !req.minTownHall || stats.th >= req.minTownHall,
+    compareTagsAscLocal_: (a, b) => String(a).localeCompare(String(b)),
+    reindexRoster: () => {},
+    clearSavedBenchSuggestionsForRoster_: () => {},
+  });
+
+  const strengthByTag = api.buildStrength();
+  assert.ok(strengthByTag["#TOP"]);
+  assert.ok(strengthByTag["#VOTER"]);
+  assert.equal(strengthByTag["#OTHER"], undefined);
+
+  // Move voter into prepRoster and confirm rebalance validates using strengthByTag override (even if local playerStats th is lower)
+  prepRoster.subs.push({ tag: "#VOTER", th: 12 });
+  assert.doesNotThrow(() => api.rebalance(prepRoster, {
+    targetRoleByTag: { "#TOP": "main", "#VOTER": "sub" },
+    strengthByTag,
+  }));
+});

@@ -9316,3 +9316,193 @@ test("war follow-up mutation id ledger stays bounded and deduplicates after late
   assert.equal(retried.activity.length, beforeRetryActivity);
   assert.equal(retried.activity.at(-1).text, "Note 45");
 });
+
+test("automatic tracking transition does not disable CWL prep or archive signups for an ended coordinator group", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const rosterData = buildCwlLeagueSignupRosterData();
+  rosterData.rosters[0].cwlPreparation = {
+    enabled: true,
+    rosterSize: 5,
+    lockStateByTag: {},
+    assignedTagSet: {},
+    excludedTagSet: {},
+    clanAbsentTagSet: {},
+  };
+  backend.readActiveRosterSnapshot_ = () => ({ rosterData, text: "" });
+  const signup = backend.getCwlLeagueSignupOptions({ fetchMissing: false }, "secret");
+  backend.setCwlLeaguePreference({
+    playerTag: "#2LUCULP",
+    playerName: "Alpha",
+    signupId: signup.signupId,
+    leagueKey: "champion-i",
+    discordId: "111",
+    discordUsername: "alpha",
+    discordDisplayName: "Alpha",
+  }, "secret");
+
+  const endedResult = backend.detectAndApplyAutomaticTrackingModeTransition_(rosterData, rosterData.rosters[0].id, {
+    cwlCoordinatorClanView: {
+      clanTag: rosterData.rosters[0].connectedClanTag,
+      season: "2026-12",
+      groupStates: [{ groupId: "group-ended", state: "ended" }],
+      freshness: { discoveryIncomplete: false },
+    },
+    prefetchedCurrentRegularWarByClanTag: {
+      [rosterData.rosters[0].connectedClanTag]: backend.buildNoCurrentRegularWarResult_(rosterData.rosters[0].connectedClanTag),
+    },
+  });
+  const afterEndedSignups = backend.decodeFirebaseObjectKeysRecursive_(backend.firebaseRequestJson_("active/cwlLeagueSignups", "GET"));
+
+  assert.equal(endedResult.result.cwlPreparationDisabled, false);
+  assert.equal(endedResult.rosterData.rosters[0].cwlPreparation.enabled, true);
+  assert.ok(afterEndedSignups.preferencesByTag["#2LUCULP"]);
+
+  const activeResult = backend.detectAndApplyAutomaticTrackingModeTransition_(endedResult.rosterData, endedResult.rosterData.rosters[0].id, {
+    cwlCoordinatorClanView: {
+      clanTag: endedResult.rosterData.rosters[0].connectedClanTag,
+      season: "2026-12",
+      groupStates: [{ groupId: "group-prep", state: "preparation" }],
+      freshness: { discoveryIncomplete: false },
+    },
+  });
+  const afterActiveSignups = backend.decodeFirebaseObjectKeysRecursive_(backend.firebaseRequestJson_("active/cwlLeagueSignups", "GET"));
+
+  assert.equal(activeResult.result.cwlPreparationDisabled, true);
+  assert.equal(activeResult.result.cwlLeagueSignupsArchived, true);
+  assert.equal(activeResult.rosterData.rosters[0].cwlPreparation.enabled, false);
+  assert.deepEqual(Object.keys(afterActiveSignups.preferencesByTag || {}), []);
+});
+
+test("CWL signup options preserve the previous complete snapshot when a roster is skipped", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const completeRosterData = buildCwlLeagueSignupRosterData();
+  backend.readActiveRosterSnapshot_ = () => ({ rosterData: completeRosterData, text: "" });
+  const initial = backend.getCwlLeagueSignupOptions({ fetchMissing: false }, "secret");
+
+  const incompleteRosterData = JSON.parse(JSON.stringify(completeRosterData));
+  delete incompleteRosterData.rosters[1].cwlLeagueName;
+  incompleteRosterData.rosters[1].connectedClanTag = "";
+  backend.readActiveRosterSnapshot_ = () => ({ rosterData: incompleteRosterData, text: "" });
+
+  const incomplete = backend.getCwlLeagueSignupOptions({ fetchMissing: false }, "secret");
+  const stored = backend.decodeFirebaseObjectKeysRecursive_(backend.firebaseRequestJson_("active/cwlLeagueSignups", "GET"));
+
+  assert.equal(incomplete.signupId, initial.signupId);
+  assert.ok(incomplete.diagnostics.skippedRosters.length > 0);
+  assert.deepEqual(Array.from(Object.keys(stored.optionsByKey)).sort(), Array.from(initial.options, (opt) => opt.optionKey).sort());
+  assert.ok(stored.optionsByLeagueKey["master-ii"]);
+});
+
+test("CWL league preference retry for the same choice is idempotent without allowChange", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  backend.readActiveRosterSnapshot_ = () => ({ rosterData: buildCwlLeagueSignupRosterData(), text: "" });
+  const signup = backend.getCwlLeagueSignupOptions({ fetchMissing: false }, "secret");
+
+  const created = backend.setCwlLeaguePreference({
+    playerTag: "#2LUCULP",
+    playerName: "Alpha",
+    signupId: signup.signupId,
+    leagueKey: "champion-i",
+    discordId: "111",
+    discordUsername: "alpha",
+    discordDisplayName: "Alpha",
+  }, "secret");
+  const retried = backend.setCwlLeaguePreference({
+    playerTag: "#2LUCULP",
+    playerName: "Alpha",
+    signupId: signup.signupId,
+    leagueKey: "champion-i",
+    discordId: "111",
+    discordUsername: "alpha",
+    discordDisplayName: "Alpha",
+  }, "secret");
+
+  assert.equal(created.status, "created");
+  assert.equal(retried.ok, true);
+  assert.equal(retried.status, "unchanged");
+  assert.equal(retried.created, false);
+  assert.equal(retried.changed, false);
+
+  assert.throws(() => backend.setCwlLeaguePreference({
+    playerTag: "#2LUCULP",
+    playerName: "Alpha",
+    signupId: signup.signupId,
+    leagueKey: "master-ii",
+    discordId: "111",
+    discordUsername: "alpha",
+    discordDisplayName: "Alpha",
+  }, "secret"), /already has an active CWL league preference/i);
+});
+
+test("CWL signup context includes foreign-owned votes only for the requesting user's linked tags without leaking usernames", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  backend.readActiveRosterSnapshot_ = () => ({ rosterData: buildCwlLeagueSignupRosterData(), text: "" });
+  const signup = backend.getCwlLeagueSignupOptions({ fetchMissing: false }, "secret");
+  backend.setCwlLeaguePreference({
+    playerTag: "#2LUCULP",
+    playerName: "Alpha",
+    signupId: signup.signupId,
+    leagueKey: "champion-i",
+    discordId: "111",
+    discordUsername: "private_alpha",
+    discordDisplayName: "Private Alpha",
+  }, "secret");
+  backend.setCwlLeaguePreference({
+    playerTag: "#9PYLQG",
+    playerName: "Bravo",
+    signupId: signup.signupId,
+    leagueKey: "master-ii",
+    discordId: "222",
+    discordUsername: "unrelated_bravo",
+    discordDisplayName: "Unrelated Bravo",
+  }, "secret");
+  backend.readSeasonEventLinkedAccountsForDiscordUser_ = () => [{
+    tag: "#2LUCULP",
+    name: "Alpha",
+    discordId: "333",
+    matchType: "discordId",
+  }];
+
+  const context = backend.getCwlLeagueSignupContextForDiscordUser({
+    signupId: signup.signupId,
+    discordId: "333",
+    discordUsername: "viewer",
+  }, "secret");
+
+  assert.equal(context.ok, true);
+  assert.equal(context.preferenceCount, 0);
+  assert.equal(context.preferences.length, 1);
+  assert.equal(context.preferences[0].playerTag, "#2LUCULP");
+  assert.equal(context.preferences[0].discordId, "111");
+  assert.equal(context.preferences[0].discordUsername, undefined);
+  assert.equal(context.preferences[0].discordDisplayName, undefined);
+});
+
+test("refreshAllRosters attaches active cwlLeagueSignups separately from validated rosterData", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const rosterData = buildCwlLeagueSignupRosterData();
+  backend.readActiveRosterSnapshot_ = () => ({ rosterData, text: "" });
+  const signup = backend.getCwlLeagueSignupOptions({ fetchMissing: false }, "secret");
+  backend.setCwlLeaguePreference({
+    playerTag: "#2LUCULP",
+    playerName: "Alpha",
+    signupId: signup.signupId,
+    leagueKey: "champion-i",
+    discordId: "111",
+    discordUsername: "alpha",
+    discordDisplayName: "Alpha",
+  }, "secret");
+  backend.assertAdminPassword_ = () => {};
+  backend.runRefreshAllRostersCore_ = (input) => ({
+    ok: true,
+    rosterData: backend.validateRosterData_(input),
+    perRoster: [],
+  });
+
+  const result = backend.refreshAllRosters(rosterData, "pw");
+
+  assert.equal(result.rosterData.cwlLeagueSignups, undefined);
+  assert.equal(result.cwlLeagueSignups.ok, true);
+  assert.equal(result.cwlLeagueSignups.value.signupId, signup.signupId);
+  assert.equal(result.cwlLeagueSignups.value.preferencesByTag["#2LUCULP"].leagueKey, "champion-i");
+});
