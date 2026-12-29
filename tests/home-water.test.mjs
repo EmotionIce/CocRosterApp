@@ -4,7 +4,9 @@ import vm from 'node:vm';
 import test from 'node:test';
 
 const source = fs.readFileSync(new URL('../cloudflarePages/home-water.js', import.meta.url), 'utf8');
-function preview(reduced = false, fine = true) {
+const indexHtml = fs.readFileSync(new URL('../cloudflarePages/index.html', import.meta.url), 'utf8');
+const crestStageSource = fs.readFileSync(new URL('../cloudflarePages/home-crest-wave.js', import.meta.url), 'utf8');
+function preview(reduced = false, fine = true, { withCrestStage = false } = {}) {
   const make = (x = 0, y = 0, width = 100, height = 20) => {
     const classes = new Set(), attrs = new Map(), values = new Map(), events = new Map();
     return {
@@ -13,13 +15,23 @@ function preview(reduced = false, fine = true) {
       classList: { add: (...keys) => keys.forEach(key => classes.add(key)), remove: key => classes.delete(key), contains: key => classes.has(key), toggle: (key, enabled) => enabled ? classes.add(key) : classes.delete(key) },
       attributeWrites: 0, rectReads: 0, events,
       addEventListener: (key, callback, options) => events.set(key, { callback, options }),
-      setAttribute(key, value) { this.attributeWrites++; attrs.set(key, value); }, getAttribute: key => attrs.get(key),
+      setAttribute(key, value) { this.attributeWrites++; attrs.set(key, value); }, getAttribute: key => attrs.get(key), removeAttribute(key) { attrs.delete(key); },
       querySelector: () => null, querySelectorAll: () => [],
       pageTop: 80, replaceChildren() {}, appendChild() {}, append() {}, getBoundingClientRect() { this.rectReads++; return { top: this.pageTop - window.scrollY, left: 0 }; },
     };
   };
   const shell = make(0, 0, 1100, 4000), hero = make(0, 0, 1100, 600), surface = make(0, 512, 1100, 210);
   const root = make(), story = make(), publicShell = make(), svg = make(), orbitSystem = make(), family = make();
+  const crestStage = withCrestStage ? make(550, 80, 500, 500) : null;
+  const crestTrigger = withCrestStage ? make(105, 105, 290, 290) : null;
+  const warChip = withCrestStage ? make() : null;
+  const familyChip = withCrestStage ? make() : null;
+  if (withCrestStage) {
+    warChip.setAttribute('data-crest-mode', 'war');
+    familyChip.setAttribute('data-crest-mode', 'family');
+    crestStage.querySelector = selector => selector === '[data-crest-trigger]' ? crestTrigger : null;
+    crestStage.querySelectorAll = selector => selector === '[data-crest-mode]' ? [warChip, familyChip] : [];
+  }
   const cards = [make(52, 2200, 500, 400), make(580, 2200, 500, 400), make(52, 2620, 500, 400), make(580, 2620, 500, 400)];
   const headings = [make(52, 760), make(52, 1300), make(52, 2070), make(580, 3500)];
   const intro = make();
@@ -31,7 +43,7 @@ function preview(reduced = false, fine = true) {
   nodes.get('flow').getPointAtLength = length => { pointReads++; return { x: 22, y: 535 + length * .85 }; };
   svg.querySelector = selector => nodes.get(selector.replace('.water-current__', ''));
   surface.querySelector = () => make(); surface.querySelectorAll = () => [make(), make()];
-  root.querySelector = selector => new Map([['.landing-shell', shell], ['.landing-hero', hero], ['.water-surface', surface], ['.water-current', svg], ['.landing-rhythm', story], ['.landing-rhythm__intro', intro], ['.observatory-orbit__system', orbitSystem], ['.landing-family-overview', family]]).get(selector) || null;
+  root.querySelector = selector => new Map([['.landing-shell', shell], ['.landing-hero', hero], ['.water-surface', surface], ['.water-current', svg], ['.landing-rhythm', story], ['.landing-rhythm__intro', intro], ['.observatory-orbit__system', orbitSystem], ['[data-crest-stage]', crestStage], ['.landing-family-overview', family]]).get(selector) || null;
   root.querySelectorAll = selector => selector === '.landing-rhythm-chapter' ? cards : headings;
   root.closest = () => publicShell;
   const events = new Map(), frames = new Map(), resizeTargets = [];
@@ -42,13 +54,14 @@ function preview(reduced = false, fine = true) {
     innerHeight: 800, scrollY: 0, matchMedia: query => query.includes('prefers-reduced-motion') ? preference : { matches: fine },
     requestAnimationFrame: callback => { const id = ++nextFrame; frames.set(id, callback); return id; },
     cancelAnimationFrame: id => frames.delete(id), addEventListener: (key, callback, options) => events.set(key, { callback, options }),
+    setTimeout: callback => { callback(); return 1; }, clearTimeout() {},
     IntersectionObserver: class { constructor(callback) { intersectionCallback = callback; } observe() {} disconnect() {} },
     ResizeObserver: class { constructor(callback) { resizeCallback = callback; } observe(node) { resizeTargets.push(node); } },
     MutationObserver: class { constructor(callback) { mutationCallback = callback; } observe() {} },
   };
   vm.runInNewContext(source, { document, window });
   const flush = () => { const pending = [...frames.values()]; frames.clear(); pending.forEach(callback => callback()); };
-  return { shell, hero, cards, family, orbitSystem, publicShell, svg, root, nodes, frames, preference, window, document, events, resizeTargets, flush, reads: () => pointReads, intersect: entries => intersectionCallback(entries), resize: () => resizeCallback(), mutation: () => mutationCallback(), changeMotion: enabled => { preference.matches = enabled; preferenceChange(); } };
+  return { shell, hero, cards, family, orbitSystem, crestStage, crestTrigger, warChip, familyChip, publicShell, svg, root, nodes, frames, preference, window, document, events, resizeTargets, flush, reads: () => pointReads, intersect: entries => intersectionCallback(entries), resize: () => resizeCallback(), mutation: () => mutationCallback(), changeMotion: enabled => { preference.matches = enabled; preferenceChange(); } };
 }
 
 test('water scroll work is passive, coalesced and stops when idle', () => {
@@ -173,4 +186,44 @@ test('intersection state independently pauses the hero, family meters and Life s
   page.intersect(targets.map(target => ({ target, isIntersecting: false }))); page.flush();
   targets.forEach((target, i) => assert.equal(target.classList.contains(classes[i]), false));
   assert.equal(page.frames.size, 0);
+});
+
+test('hero replaces generic orbit rings with the interactive carapace crest stage', () => {
+  assert.doesNotMatch(indexHtml, /observatory-orbit__ring|observatory-orbit__axis|observatory-orbit__ticks|EVERY ORBIT/);
+  assert.match(indexHtml, /data-crest-stage/);
+  assert.match(indexHtml, /data-crest-trigger/);
+  assert.match(indexHtml, /class="crest-stage__frame"/);
+  assert.match(indexHtml, /data-crest-mode="war"/);
+  assert.match(indexHtml, /data-crest-mode="family"/);
+  assert.match(crestStageSource, /detectLowPower/);
+  assert.match(crestStageSource, /maxPixels = lowPower \? 360 : 620/);
+  assert.match(crestStageSource, /time - lastDrawTime < 34/);
+});
+
+test('crest stage chips toggle resonance mode and preview on fine pointers without layout reads', () => {
+  const page = preview(false, true, { withCrestStage: true });
+  page.flush();
+  const rectReads = page.shell.rectReads;
+
+  page.warChip.events.get('pointerenter').callback({ pointerType: 'mouse' });
+  assert.equal(page.orbitSystem.getAttribute('data-crest-mode'), 'war');
+  assert.equal(page.warChip.getAttribute('aria-pressed'), 'false');
+
+  page.warChip.events.get('pointerleave').callback();
+  assert.equal(page.orbitSystem.getAttribute('data-crest-mode'), undefined);
+
+  page.warChip.events.get('pointerenter').callback({ pointerType: 'touch' });
+  assert.equal(page.orbitSystem.getAttribute('data-crest-mode'), undefined, 'touch hover does not preview');
+
+  page.warChip.events.get('click').callback();
+  assert.equal(page.orbitSystem.getAttribute('data-crest-mode'), 'war');
+  assert.equal(page.warChip.getAttribute('aria-pressed'), 'true');
+  assert.equal(page.familyChip.getAttribute('aria-pressed'), 'false');
+
+  page.warChip.events.get('click').callback();
+  assert.equal(page.orbitSystem.getAttribute('data-crest-mode'), undefined);
+  assert.equal(page.warChip.getAttribute('aria-pressed'), 'false');
+
+  page.crestTrigger.events.get('click').callback({ clientX: 800, clientY: 320 });
+  assert.equal(page.shell.rectReads, rectReads, 'crest interactions reuse cached layout geometry');
 });

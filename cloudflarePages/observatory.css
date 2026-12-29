@@ -202,35 +202,6 @@ body:has([data-active-view="landing"])::after{ display:none; }
   filter:saturate(.55);
   box-shadow:0 0 70px rgba(214,247,109,.055);
 }
-.observatory-orbit__ring{ position:absolute; border:1px solid rgba(214,247,109,.2); border-radius:50%; }
-.observatory-orbit__ring--outer{ inset:2%; animation:observatory-orbit 90s linear infinite; }
-.observatory-orbit__ring--inner{ inset:11%; border-color:rgba(214,247,109,.10); }
-.observatory-orbit__ring--outer::before{
-  content:"";
-  position:absolute;
-  top:14%;
-  left:14%;
-  width:7px;
-  height:7px;
-  border-radius:50%;
-  background:var(--obs-accent);
-  box-shadow:0 0 16px rgba(214,247,109,.6);
-}
-.observatory-orbit__axis{
-  position:absolute;
-  inset:28% -7%;
-  border:1px solid rgba(214,247,109,.16);
-  border-radius:50%;
-  transform:rotate(-32deg);
-}
-.observatory-orbit__caption{
-  position:absolute;
-  bottom:-16px;
-  color:#8d9584;
-  font-size:9px;
-  letter-spacing:.24em;
-}
-@keyframes observatory-orbit{ to{ transform:rotate(360deg); } }
 #publicViewLanding .landing-chapter{
   width:100%;
   min-height:0;
@@ -396,7 +367,6 @@ body:has([data-active-view="landing"])::after{ display:none; }
   #publicViewLanding .landing-hero__actions{ gap:10px; }
   #publicViewLanding .landing-cta{ min-height:46px; padding:0 17px; font-size:12px; }
   .observatory-orbit{ position:relative; top:auto; right:auto; align-self:center; width:82%; max-width:340px; margin:0 0 24px; transform:none; order:1; }
-  .observatory-orbit__caption{ font-size:8px; }
   #publicViewLanding .landing-chapter{ padding:48px 0; }
   #publicViewLanding .landing-discovery{ grid-template-columns:1fr; gap:28px; }
   #publicViewLanding .landing-fit-lane{ min-height:120px; }

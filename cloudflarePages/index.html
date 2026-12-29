@@ -79,8 +79,8 @@
   </script>
   <link rel="stylesheet" href="/guides.css" />
   <link rel="stylesheet" href="./styles.css?v=20261211-attack-trend" />
-  <link rel="stylesheet" href="./observatory.css?v=20260930c" />
-  <link rel="stylesheet" href="./home-water.css?v=20261211-replay-view" />
+  <link rel="stylesheet" href="./observatory.css?v=20261229-crest-stage" />
+  <link rel="stylesheet" href="./home-water.css?v=20261229-crest-stage" />
 </head>
 <body style="margin:0;">
 <div class="container public-shell" data-active-view="landing">
@@ -133,19 +133,58 @@
           <figcaption id="landingBannerPlaceholderText" class="landing-media-slot__placeholder">TURTLE banner preview</figcaption>
         </figure>
         <div class="landing-hero__constellation" aria-hidden="true"></div>
-        <div class="observatory-orbit" aria-hidden="true">
+        <div class="observatory-orbit" data-crest-stage>
           <div class="observatory-orbit__system">
-            <span class="observatory-orbit__aura"></span>
-            <span class="observatory-orbit__ticks"></span>
-            <span class="observatory-orbit__ring observatory-orbit__ring--outer"></span>
-            <span class="observatory-orbit__ring observatory-orbit__ring--inner"></span>
-            <span class="observatory-orbit__axis"></span>
-            <span class="observatory-orbit__axis observatory-orbit__axis--cross"></span>
-            <img class="observatory-orbit__emblem" src="./assets/images/home-emblem-20261123.jpg" width="1254" height="1254" alt="" fetchpriority="high" />
-            <span class="observatory-orbit__signal observatory-orbit__signal--war"><i></i>WARS + CWL</span>
-            <span class="observatory-orbit__signal observatory-orbit__signal--family"><i></i>PROGRESS TOGETHER</span>
+            <span class="crest-stage__aura" aria-hidden="true"></span>
+            <span class="crest-stage__lattice" aria-hidden="true"></span>
+            <button class="crest-stage__medallion" type="button" data-crest-trigger aria-label="Pulse the TURTLE crest">
+              <img class="observatory-orbit__emblem" src="./assets/images/home-emblem-20261123.jpg" width="1254" height="1254" alt="" fetchpriority="high" />
+              <span class="crest-stage__glint" aria-hidden="true"></span>
+            </button>
+            <svg class="crest-stage__frame" viewBox="0 0 600 600" aria-hidden="true" focusable="false">
+              <defs>
+                <linearGradient id="crestFrameLime" x1="0" y1="1" x2="1" y2="0">
+                  <stop offset="0" stop-color="#d6f76d" stop-opacity=".74" />
+                  <stop offset=".5" stop-color="#6de7c7" stop-opacity=".36" />
+                  <stop offset="1" stop-color="#bba0ff" stop-opacity=".72" />
+                </linearGradient>
+                <linearGradient id="crestConduit" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0" stop-color="#d6f76d" stop-opacity=".78" />
+                  <stop offset="1" stop-color="#d6f76d" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <polygon class="crest-stage__hex-outer" points="300,34 530,167 530,433 300,566 70,433 70,167" />
+              <g class="crest-stage__brackets">
+                <path d="M 244,98 L 300,66 L 356,98" />
+                <path d="M 447,151 L 503,183 L 503,247" />
+                <path d="M 503,353 L 503,417 L 447,449" />
+                <path d="M 356,502 L 300,534 L 244,502" />
+                <path d="M 153,449 L 97,417 L 97,353" />
+                <path d="M 97,247 L 97,183 L 153,151" />
+              </g>
+              <g class="crest-stage__arcs">
+                <path d="M 192,135 A 198,198 0 0 1 408,135" />
+                <path d="M 408,465 A 198,198 0 0 1 192,465" />
+              </g>
+              <g class="crest-stage__nodes">
+                <polygon points="300,58 306,66 300,74 294,66" />
+                <polygon points="300,526 306,534 300,542 294,534" />
+                <circle cx="503" cy="183" r="2.6" />
+                <circle cx="503" cy="417" r="2.6" />
+                <circle cx="97" cy="417" r="2.6" />
+                <circle cx="97" cy="183" r="2.6" />
+              </g>
+              <line class="crest-stage__conduit" x1="300" y1="544" x2="300" y2="598" />
+            </svg>
+            <button class="crest-stage__chip crest-stage__chip--war" type="button" data-crest-mode="war" aria-pressed="false">
+              <i aria-hidden="true"></i>
+              <span><small>BACK-TO-BACK</small><b>WARS + CWL</b></span>
+            </button>
+            <button class="crest-stage__chip crest-stage__chip--family" type="button" data-crest-mode="family" aria-pressed="false">
+              <i aria-hidden="true"></i>
+              <span><small>ONE DISCORD</small><b>PROGRESS TOGETHER</b></span>
+            </button>
           </div>
-          <span class="observatory-orbit__caption">ONE FAMILY. EVERY ORBIT.</span>
         </div>
         <div class="landing-hero__content">
           <p id="landingHeroEyebrow" class="landing-eyebrow">Join &bull; Match &bull; War</p>
@@ -473,7 +512,7 @@
 
   <script src="./public-config.js?v=20260721a"></script>
   <script defer src="./client.js?v=20261211-attack-trend"></script>
-  <script defer src="./home-water.js?v=20261211-replay-view"></script>
+  <script defer src="./home-water.js?v=20261229-crest-stage"></script>
 </body>
 </html>
 

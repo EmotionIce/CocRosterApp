@@ -1,4 +1,4 @@
-/* One shared frame for water, pointer depth and the home reveals. */
+/* One shared frame for water, pointer depth, living crest stage and the home reveals. */
 (() => {
   const root = document.querySelector('[data-landing-experience="observatory"]');
   if (!root || !window.matchMedia) return;
@@ -13,6 +13,9 @@
   const finePointer = window.matchMedia('(hover: hover) and (pointer: fine)');
   const orbitSystem = root.querySelector('.observatory-orbit__system');
   const emblem = root.querySelector('.observatory-orbit__emblem');
+  const crestStage = root.querySelector('[data-crest-stage]');
+  const crestTrigger = crestStage ? crestStage.querySelector('[data-crest-trigger]') : null;
+  const crestChips = crestStage ? Array.from(crestStage.querySelectorAll('[data-crest-mode]')) : [];
   const family = root.querySelector('.landing-family-overview');
   const story = root.querySelector('.landing-rhythm');
   const cards = Array.from(root.querySelectorAll('.landing-rhythm-chapter'));
@@ -40,7 +43,10 @@
   let crestWave = null;
   let crestVisible = false;
   let crestLoading = false;
-  let crestPlayed = false;
+  let crestFailed = false;
+  let lockedCrestMode = '';
+  let previewCrestMode = '';
+  let pulseTimer = 0;
   const clamp = value => Math.max(0, Math.min(1, value));
   const active = () => !document.hidden && !root.classList.contains('hidden');
 
@@ -108,7 +114,7 @@
     }
     head.querySelector('circle').setAttribute('r', railX < 10 ? '13' : '22');
     const shellRect = shell.getBoundingClientRect();
-    layout = { width, railX, pageX: shellRect.left || 0, pageY: shellRect.top + window.scrollY, hero: heroBox, startY, endY: previousY, samples, points, branches: branchPoints, cards: cardLayouts, surface: surfaceBox };
+    layout = { width, railX, pageX: shellRect.left || 0, pageY: shellRect.top + window.scrollY, hero: heroBox, orbit: orbitBox, startY, endY: previousY, samples, points, branches: branchPoints, cards: cardLayouts, surface: surfaceBox };
     lastWidth = width;
     dirty = false;
     root.classList.add('water-ready');
@@ -141,35 +147,81 @@
     surface.style.setProperty('--water-lift', (-ease * 24).toFixed(2) + 'px');
     surface.style.setProperty('--water-sheen', (ease * 36).toFixed(2) + 'px');
   };
-  const stopCrestWave = () => {
-    crestWave?.dispose();
-    crestWave = null;
-    if (crestPlayed && observer) {
-      observer.unobserve(emblem);
-      crestVisible = false;
+  const applyCrestMode = () => {
+    const mode = previewCrestMode || lockedCrestMode;
+    if (orbitSystem) {
+      if (mode) orbitSystem.setAttribute('data-crest-mode', mode);
+      else orbitSystem.removeAttribute?.('data-crest-mode');
+    }
+    crestChips.forEach(chip => {
+      const chipMode = chip.getAttribute('data-crest-mode');
+      chip.setAttribute('aria-pressed', String(Boolean(lockedCrestMode && chipMode === lockedCrestMode)));
+    });
+    crestWave?.setMode?.(mode);
+    if (crestWave && crestInView()) {
+      crestWave.wake?.();
+      schedule();
     }
   };
+  const clearPulseTimer = () => {
+    if (!pulseTimer) return;
+    window.clearTimeout?.(pulseTimer);
+    pulseTimer = 0;
+  };
+  const triggerCrestPulse = (nx = 0, ny = 0) => {
+    if (orbitSystem) {
+      orbitSystem.classList.remove('is-pulsing');
+      clearPulseTimer();
+      // Force restart on rapid clicks without synchronous layout read.
+      window.requestAnimationFrame(() => {
+        if (!active()) return;
+        orbitSystem.classList.add('is-pulsing');
+        if (window.setTimeout) {
+          pulseTimer = window.setTimeout(() => {
+            orbitSystem.classList.remove('is-pulsing');
+            pulseTimer = 0;
+          }, 720);
+        }
+      });
+    }
+    if (preference.matches) return;
+    if (crestWave) {
+      crestWave.pulse?.(nx, ny);
+      schedule();
+    } else if (emblem && orbitSystem && !crestFailed && !crestLoading) {
+      crestVisible = true;
+      prepareCrestWave({ nx, ny });
+    }
+  };
+  const disposeCrestWave = () => {
+    clearPulseTimer();
+    crestWave?.dispose();
+    crestWave = null;
+  };
   const crestInView = () => crestVisible && active() && !preference.matches;
-  const prepareCrestWave = async () => {
+  const prepareCrestWave = async initialPulse => {
+    if (!emblem || !orbitSystem || crestLoading || crestFailed) return;
     crestLoading = true;
     try {
       const [{ createCrestWave }] = await Promise.all([
-        import('./home-crest-wave.js?v=20261211-crest-only'),
+        import('./home-crest-wave.js?v=20261229-crest-stage'),
         emblem.decode(),
       ]);
       if (!crestInView()) return;
-      crestPlayed = true;
       crestWave = createCrestWave({ emblem, orbitSystem });
       if (!crestWave) {
-        stopCrestWave();
+        crestFailed = true;
         return;
       }
       crestWave.resize();
+      const mode = previewCrestMode || lockedCrestMode;
+      if (mode) crestWave.setMode?.(mode);
+      if (initialPulse) crestWave.pulse?.(initialPulse.nx, initialPulse.ny);
       schedule();
     } catch {
-      // The original emblem stays visible during load or GPU failure.
-      crestPlayed = true;
-      stopCrestWave();
+      // The sculpted SVG frame and crisp emblem stay visible on load or GPU failure.
+      crestFailed = true;
+      disposeCrestWave();
     } finally {
       crestLoading = false;
     }
@@ -185,8 +237,7 @@
     const reduced = preference.matches;
     if (crestWave) {
       if (crestInView() && crestWave.draw(time)) schedule();
-      else stopCrestWave();
-    } else if (crestInView() && !crestPlayed && !crestLoading) {
+    } else if (emblem && orbitSystem && crestInView() && !crestFailed && !crestLoading) {
       prepareCrestWave();
     }
     if (pointerDirty && orbitSystem) {
@@ -198,6 +249,14 @@
       orbitSystem.style.setProperty('--orbit-shift-y', (y * 7).toFixed(2) + 'px');
       orbitSystem.style.setProperty('--orbit-rotate-x', (-y * 6).toFixed(2) + 'deg');
       orbitSystem.style.setProperty('--orbit-rotate-y', (x * 8).toFixed(2) + 'deg');
+      hero.style.setProperty('--hero-light-x', ((x * .5 + .5) * 100).toFixed(1) + '%');
+      hero.style.setProperty('--hero-light-y', ((y * .5 + .5) * 100).toFixed(1) + '%');
+      if (crestWave) {
+        const ob = layout.orbit || bounds;
+        const ox = enabled ? clamp((pointer.x - layout.pageX - ob.x) / Math.max(1, ob.width)) * 2 - 1 : 0;
+        const oy = enabled ? clamp((pointer.y + window.scrollY - layout.pageY - ob.y) / Math.max(1, ob.height)) * 2 - 1 : 0;
+        crestWave.setPointer?.(ox, oy, Boolean(enabled));
+      }
       pointerDirty = false;
     }
     // The scroll-driven paths stay untouched on pointer and crest frames.
@@ -243,8 +302,10 @@
     scrollDirty = true;
     root.classList.toggle('is-home-active', active());
     if (!active()) {
-      stopCrestWave();
+      disposeCrestWave();
       if (frame) { window.cancelAnimationFrame(frame); frame = 0; }
+    } else if (crestWave && crestVisible) {
+      crestWave.wake?.();
     }
     schedule();
   };
@@ -252,7 +313,7 @@
     if (observer) observer.disconnect();
     observer = null;
     crestVisible = false;
-    stopCrestWave();
+    if (preference.matches) disposeCrestWave();
     visibleCards.clear();
     if (frame) window.cancelAnimationFrame(frame);
     frame = 0;
@@ -270,7 +331,9 @@
       observer = new window.IntersectionObserver(entries => {
         for (const entry of entries) {
           if (entry.target === emblem) {
-            crestVisible = entry.isIntersecting && entry.intersectionRatio >= .55;
+            const wasVisible = crestVisible;
+            crestVisible = entry.isIntersecting && entry.intersectionRatio >= .15;
+            if (crestVisible && !wasVisible) crestWave?.wake?.();
             continue;
           }
           if (entry.isIntersecting) entry.target.classList.add('is-life-revealed');
@@ -283,12 +346,45 @@
         }
         scrollDirty = true;
         schedule();
-      }, { threshold: [.08, .55] });
+      }, { threshold: [.08, .15, .55] });
       targets.forEach(node => observer.observe(node));
-      if (emblem && orbitSystem && !crestPlayed) observer.observe(emblem);
+      if (emblem && orbitSystem) observer.observe(emblem);
     }
     invalidate();
   };
+
+  if (crestTrigger) {
+    crestTrigger.addEventListener('click', event => {
+      if (!active()) return;
+      let nx = 0, ny = 0;
+      if (layout?.orbit && event.clientX) {
+        const ob = layout.orbit;
+        nx = ((event.clientX - layout.pageX - ob.x) / Math.max(1, ob.width) - .5) * .88;
+        ny = ((event.clientY + window.scrollY - layout.pageY - ob.y) / Math.max(1, ob.height) - .5) * .88;
+      }
+      triggerCrestPulse(nx, ny);
+    });
+  }
+  for (const chip of crestChips) {
+    const mode = chip.getAttribute('data-crest-mode');
+    chip.addEventListener('pointerenter', event => {
+      if (event.pointerType === 'touch' || !finePointer.matches || !active()) return;
+      previewCrestMode = mode;
+      applyCrestMode();
+    }, { passive: true });
+    chip.addEventListener('pointerleave', () => {
+      if (previewCrestMode !== mode) return;
+      previewCrestMode = '';
+      applyCrestMode();
+    }, { passive: true });
+    chip.addEventListener('click', () => {
+      if (!active()) return;
+      lockedCrestMode = lockedCrestMode === mode ? '' : mode;
+      previewCrestMode = '';
+      applyCrestMode();
+      triggerCrestPulse(mode === 'war' ? -0.22 : 0.22, mode === 'war' ? -0.18 : 0.18);
+    });
+  }
 
   const replay = root.querySelector('[data-war-replay]');
   if (replay) {
@@ -381,9 +477,12 @@
   document.addEventListener('visibilitychange', () => {
     root.classList.toggle('is-home-active', active());
     if (document.hidden) {
-      stopCrestWave();
       if (frame) { window.cancelAnimationFrame(frame); frame = 0; }
-    } else { scrollDirty = true; schedule(); }
+    } else {
+      crestWave?.wake?.();
+      scrollDirty = true;
+      schedule();
+    }
   });
   if (preference.addEventListener) preference.addEventListener('change', syncMotion);
   else if (preference.addListener) preference.addListener(syncMotion);
