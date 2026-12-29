@@ -1,4 +1,4 @@
-// Living WebGL carapace, arcane mist, and interactive 2.5D crest portal.
+// Living WebGL carapace, arcane mist, interactive 2.5D crest portal, and scroll-reactive tide.
 // Optimized for single-pass mobile GPU efficiency (no atan/exp loops, adaptive tiering).
 const vertexSource = `
   attribute vec2 position;
@@ -22,6 +22,8 @@ const fragmentSource = `
   uniform float uDiscRadius;
   uniform float uMode;
   uniform float uQuality;
+  uniform float uScroll;
+  uniform float uScrollVel;
   uniform vec2 uPointer;
   uniform float uPointerActive;
   uniform vec2 uPulseOrigin;
@@ -65,19 +67,25 @@ const fragmentSource = `
     float r = sqrt(r2);
 
     float discR = uDiscRadius;
+    float scroll = clamp(uScroll, 0., 1.);
+    float scrollEnergy = clamp(abs(uScrollVel), 0., 1.);
     float warBias = clamp(-uMode, 0., 1.);
     float familyBias = clamp(uMode, 0., 1.);
 
     vec3 limeCol = vec3(.839, .969, .427);
     vec3 emeraldCol = vec3(.19, .78, .59);
+    vec3 cyanCol = vec3(.43, .92, .79);
     vec3 violetCol = vec3(.63, .34, .98);
     vec3 lavenderCol = vec3(.78, .66, 1.);
     vec3 amberCol = vec3(1., .79, .44);
 
+    // As the user scrolls toward the water wave, tidal emerald-lime surges through the stage.
     vec3 primaryAccent = mix(limeCol, lavenderCol, familyBias * .76);
     primaryAccent = mix(primaryAccent, vec3(.88, 1., .52), warBias * .35);
+    primaryAccent = mix(primaryAccent, mix(limeCol, cyanCol, .32), scroll * .55);
     vec3 secondaryAccent = mix(violetCol, emeraldCol, warBias * .74);
     secondaryAccent = mix(secondaryAccent, vec3(.72, .44, 1.), familyBias * .35);
+    secondaryAccent = mix(secondaryAccent, emeraldCol, scroll * .62);
 
     // Up to 2 overlapping interactive shockwave pulses
     float pulse1 = 0.;
@@ -106,7 +114,12 @@ const fragmentSource = `
       pulse2Outer = envelope(d - rad, .012, .082) * fade;
     }
 
-    float totalPulseOuter = min(1.3, pulse1Outer + pulse2Outer);
+    // Dynamic scroll-scrubbed energy ring expanding cleanly from medallion to outer carapace
+    float scrollRingRadius = mix(discR - .015, .455, scroll);
+    float scrollRing = smoothstep(.01, .12, scroll) * (1. - smoothstep(.86, 1., scroll))
+      * envelope(r - scrollRingRadius, .008, .056);
+
+    float totalPulseOuter = min(1.15, pulse1Outer + pulse2Outer + scrollRing * .46 + scrollEnergy * .22);
 
     // Opening caustic sweep across the stage
     float introActive = step(.001, uIntro) * step(uIntro, .999);
@@ -116,8 +129,9 @@ const fragmentSource = `
     float introDist = dot(p, introNormal) + .30 * introAcross * introAcross - mix(-.52, .56, uIntro);
     float introHalo = introActive * envelope(introDist, .018, .095) * sin(uIntro * 3.14159);
 
-    // Light direction tracks pointer on desktop or glides smoothly when idle (dot-product, zero atan)
-    vec2 idleLight = vec2(cos(uTime * .45) * .28, sin(uTime * .34) * .24 - .06);
+    // Light vector orbits smoothly with time and accelerates / sweeps down on scroll
+    float lightPhase = uTime * .45 + scroll * 2.15;
+    vec2 idleLight = vec2(cos(lightPhase) * .28, sin(lightPhase * .78) * .24 - .06 + scroll * .18);
     vec2 lightPos = mix(idleLight, uPointer * .40, uPointerActive);
     vec2 pDir = r > .0001 ? p / r : vec2(0., -1.);
     vec2 lDir = normalize(lightPos + vec2(.0001));
@@ -134,11 +148,17 @@ const fragmentSource = `
     float outAlpha = 0.;
 
     // =========================================================================
-    // OUTER FIELD: Hexagonal Carapace Armor, Arcane Mist, Caustics & Motes
+    // OUTER FIELD: Scroll-Rotating Hexagonal Carapace, Arcane Mist & Caustics
     // =========================================================================
     if (r > discR - .012 && outerMask > .0005) {
-      float hexScale = 13.0;
-      vec2 hexSample = p - (pulse1Dir * pulse1Outer * .009 + pulse2Dir * pulse2Outer * .009);
+      // Smooth scroll-driven carapace rotation + radial expansion like an opening iris
+      float rotAngle = scroll * .52; // ~30 deg rotation across scroll
+      float cs = cos(rotAngle);
+      float sn = sin(rotAngle);
+      vec2 rotP = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
+      float hexScale = mix(13.0, 10.6, scroll);
+
+      vec2 hexSample = rotP - (pulse1Dir * pulse1Outer * .009 + pulse2Dir * pulse2Outer * .009);
       vec4 hx = hexGrid(hexSample * hexScale);
       vec2 cellPos = hx.xy / hexScale;
       float hexEdgeDist = hx.z;
@@ -147,75 +167,77 @@ const fragmentSource = `
       float hexLine = 1. - smoothstep(.008, .034, hexEdgeDist);
       float hexBevel = (1. - smoothstep(.030, .105, hexEdgeDist)) * smoothstep(.006, .030, hexEdgeDist);
 
-      // Slow hypnotic diagonal energy tide across carapace scutes
-      float tideSin = .5 + .5 * sin(dot(cellPos, vec2(.58, .81)) * 7.2 - uTime * .85 + cellHash * 1.8);
+      // Slow ambient tide + direct scroll-driven vertical energy sweep through hex plates
+      float tideSin = .5 + .5 * sin(dot(cellPos, vec2(.58, .81)) * 7.2 - uTime * .85 - scroll * 5.2 + cellHash * 1.8);
       float tide2 = tideSin * tideSin;
       float tide = tide2 * tide2;
 
-      // Ambient orbiting light sweep + interactive pointer spotlight on hex plates
       vec2 ptrPos = uPointer * .40;
-      vec2 dCellPtr = cellPos - ptrPos;
-      vec2 dPixPtr = p - ptrPos;
+      vec2 rotPtr = vec2(ptrPos.x * cs - ptrPos.y * sn, ptrPos.x * sn + ptrPos.y * cs);
+      vec2 dCellPtr = cellPos - rotPtr;
+      vec2 dPixPtr = rotP - rotPtr;
       float cursorCell = uPointerActive * max(0., 1. - dot(dCellPtr, dCellPtr) * 14.0);
       cursorCell *= cursorCell;
       float cursorExact = uPointerActive * max(0., 1. - dot(dPixPtr, dPixPtr) * 20.0);
       cursorExact *= cursorExact;
 
-      vec2 dCellIdle = cellPos - idleLight * 1.15;
+      vec2 rotIdle = vec2(idleLight.x * cs - idleLight.y * sn, idleLight.x * sn + idleLight.y * cs);
+      vec2 dCellIdle = cellPos - rotIdle * 1.15;
       float idleSpot = (1. - uPointerActive * .65) * max(0., 1. - dot(dCellIdle, dCellIdle) * 11.0);
       idleSpot *= idleSpot;
 
       float pulseHex = totalPulseOuter * (.78 + .48 * cellHash) + introHalo * .95;
 
-      // Vertical chromatic flow: arcane violet top -> bioluminescent emerald/lime bottom
-      float verticalMix = smoothstep(-.24, .26, p.y);
+      // Vertical chromatic tide rises higher up the carapace as you scroll toward the water
+      float verticalMix = smoothstep(-.24 - scroll * .28, .26 - scroll * .14, p.y);
       vec3 hexTint = mix(secondaryAccent, primaryAccent, verticalMix * .74 + tide * .26);
-      hexTint = mix(hexTint, primaryAccent, clamp(cursorCell + pulseHex * .5, 0., 1.));
+      hexTint = mix(hexTint, primaryAccent, clamp(cursorCell + pulseHex * .55, 0., 1.));
 
-      float baseHex = .15 + .08 * cellHash + .24 * tide + .22 * idleSpot;
-      float activeHex = cursorCell * .68 + cursorExact * .36 + pulseHex * .92;
-      float lineGlow = hexLine * (baseHex + activeHex) * outerMask;
-      float facetGlow = hexBevel * (.06 + .10 * tide + .12 * idleSpot + cursorCell * .24 + pulseHex * .28) * outerMask;
+      float baseHex = .15 + .08 * cellHash + .22 * tide + .20 * idleSpot + scroll * .09;
+      float activeHex = cursorCell * .64 + cursorExact * .34 + pulseHex * .74;
+      float lineGlow = hexLine * min(1.15, baseHex + activeHex) * outerMask;
+      float facetGlow = hexBevel * min(.52, .05 + .09 * tide + .11 * idleSpot + scrollRing * .18 + cursorCell * .22 + pulseHex * .20) * outerMask;
 
-      outRgb += hexTint * (lineGlow * 1.12 + facetGlow * .82);
+      outRgb += hexTint * (lineGlow * .98 + facetGlow * .74);
 
-      // Volumetric Arcane Elixir Plume (top) & Tidal Caustic Wake (bottom)
-      float mistFlow = fluidWave(vec2(p.x, p.y + uTime * .055), uTime * .82);
-      float mistFlow2 = fluidWave(vec2(p.x * 1.32 + .7, p.y * 1.12 - uTime * .04), uTime * .60);
+      // Volumetric Arcane Elixir Plume (top) & Tidal Caustic Wake (bottom, surging on scroll)
+      float flowT = uTime * .82 + scroll * 2.8;
+      float mistFlow = fluidWave(vec2(p.x, p.y + uTime * .055 - scroll * .28), flowT);
+      float mistFlow2 = fluidWave(vec2(p.x * 1.32 + .7, p.y * 1.12 - uTime * .04 - scroll * .34), uTime * .60 + scroll * 2.2);
 
       float upperBand = smoothstep(.10, -.36, p.y) * max(0., 1. - abs(p.x) * 3.1);
-      float elixirWisp = mistFlow * mistFlow * upperBand * outerMask * (.56 + .28 * familyBias);
+      float elixirWisp = mistFlow * mistFlow * upperBand * outerMask * (.56 + .28 * familyBias) * (1. - scroll * .35);
       outRgb += mix(violetCol, lavenderCol, mistFlow2) * elixirWisp * .92;
 
-      float lowerBand = smoothstep(-.06, .38, p.y) * max(0., 1. - abs(p.x) * 2.7);
-      float caustic = mistFlow2 * mistFlow2 * lowerBand * outerMask * (.54 + .32 * warBias);
-      outRgb += mix(emeraldCol, limeCol, caustic) * caustic * .95;
+      float lowerBand = smoothstep(-.06 - scroll * .22, .38, p.y) * max(0., 1. - abs(p.x) * (2.7 - scroll * .65));
+      float caustic = mistFlow2 * mistFlow2 * lowerBand * outerMask * (.54 + .32 * warBias + scroll * .55 + scrollEnergy * .28);
+      outRgb += mix(emeraldCol, limeCol, caustic) * caustic * .96;
 
-      // Soft ambient breathing halo right around the medallion (properly vignetted!)
+      // Soft ambient breathing halo right around the medallion
       float haloDist = max(0., r - discR);
       float haloBand = max(0., 1. - haloDist * 6.5);
       haloBand = haloBand * haloBand * smoothstep(discR - .006, discR + .005, r) * edgeFade;
       vec3 haloCol = mix(secondaryAccent, primaryAccent, verticalMix);
-      outRgb += haloCol * haloBand * (.30 + .12 * mistFlow + .20 * rimAlign2);
+      outRgb += haloCol * haloBand * (.30 + .12 * mistFlow + .20 * rimAlign2 + scroll * .14);
 
-      // Crisp expanding shockwave ring across outer carapace
+      // Crisp expanding shockwave & scroll-scrubbed ring across outer carapace
       if (totalPulseOuter > .001) {
-        vec3 waveCol = mix(primaryAccent, lavenderCol, .35 + .35 * familyBias);
-        outRgb += waveCol * (pulse1 + pulse2) * .62 * outerMask;
+        vec3 waveCol = mix(primaryAccent, lavenderCol, .35 + .35 * familyBias - scroll * .25);
+        outRgb += waveCol * (pulse1 + pulse2 + scrollRing * .36) * .54 * outerMask;
       }
 
-      // Drifting bioluminescent & torch-amber citadel motes (fast polynomial falloff, zero exp)
+      // Drifting bioluminescent & torch-amber citadel motes (accelerated / pulled down on scroll)
       if (r < .455) {
         float moteCount = uQuality > .5 ? 8. : 5.;
         for (int i = 0; i < 8; i++) {
           float fi = float(i);
           if (fi >= moteCount) break;
           float seed = fract(sin(fi * 91.7 + 13.3) * 43758.5453);
-          float life = fract(uTime * (.052 + seed * .042) + seed * 5.17);
-          float angle = fi * 2.39996 + uTime * (.075 + seed * .045) * (mod(fi, 2.) > .5 ? 1. : -1.);
-          float radM = mix(discR + .028, .42, fract(seed * 3.7 + life * .28));
+          float life = fract(uTime * (.052 + seed * .042) + scroll * (.28 + seed * .18) + seed * 5.17);
+          float angle = fi * 2.39996 + (uTime * (.075 + seed * .045) + scroll * .95) * (mod(fi, 2.) > .5 ? 1. : -1.);
+          float radM = mix(discR + .028, .43, fract(seed * 3.7 + life * .28 + scroll * .12));
           vec2 mPos = vec2(cos(angle), sin(angle)) * radM;
-          mPos.y -= (life - .5) * .08;
+          mPos.y -= (life - .5) * .08 - scroll * .055;
 
           vec2 fromPtr = mPos - ptrPos;
           float pNear = max(0., 1. - dot(fromPtr, fromPtr) * 18.0);
@@ -227,26 +249,26 @@ const fragmentSource = `
           float spark = core * core * core * 1.15 + halo * halo * .24;
           float fadeLife = sin(life * 3.14159);
           vec3 moteCol = mod(fi, 3.) < .5 ? primaryAccent : (mod(fi, 3.) < 1.5 ? lavenderCol : amberCol);
-          outRgb += moteCol * spark * fadeLife * outerMask * (1. + totalPulseOuter * .95);
+          outRgb += moteCol * spark * fadeLife * outerMask * (1. + totalPulseOuter * .95 + scrollEnergy * .65);
         }
       }
     }
 
     // =========================================================================
-    // REFINED JEWEL RIM SEAL (Thin directional specular glint preserving purple ring)
+    // REFINED JEWEL RIM SEAL (Tracks light & charges with scroll)
     // =========================================================================
     float rimDist = abs(r - discR);
     float rimThin = max(0., 1. - rimDist * 145.0);
     rimThin = rimThin * rimThin;
     float rimSoft = max(0., 1. - rimDist * 42.0);
     rimSoft = rimSoft * rimSoft;
-    float specArc = rimAlign4 * (.58 + .55 * uPointerActive);
+    float specArc = rimAlign4 * (.58 + .55 * uPointerActive + scroll * .35);
     vec3 rimColor = mix(secondaryAccent, primaryAccent, rimAlign2);
     rimColor = mix(rimColor, vec3(.96, 1., .92), specArc * .52);
-    vec3 rimLight = rimColor * (rimThin * (.28 + specArc * .68 + totalPulseOuter * .55) + rimSoft * (.09 + specArc * .15));
+    vec3 rimLight = rimColor * (rimThin * (.28 + specArc * .68 + totalPulseOuter * .52) + rimSoft * (.09 + specArc * .15));
 
     // =========================================================================
-    // INSIDE MEDALLION: 2.5D Relief Parallax, Smoke Shimmer & Liquid Refraction
+    // INSIDE MEDALLION: 2.5D Relief Parallax, Smoke Shimmer & Scroll/Tap Refraction
     // =========================================================================
     float discMask = 1. - smoothstep(discR - .004, discR + .0015, r);
     vec3 innerRgb = vec3(0.);
@@ -256,7 +278,6 @@ const fragmentSource = `
       vec2 discLocal = p / discR;
       float localR2 = dot(discLocal, discLocal);
       float localR = sqrt(localR2);
-      // Matches CSS transform: scale(1.105) translateY(1.7%) around circle center (0.5, 0.483)
       vec2 baseImgUv = vec2(.5, .483) + discLocal * (.5 / 1.105);
 
       // Opening caustic refraction wave
@@ -280,6 +301,13 @@ const fragmentSource = `
         }
       }
 
+      // Dynamic scroll-scrubbed caustic band gliding smoothly across the medallion
+      float scrollBandDist = discLocal.y + .18 * discLocal.x * discLocal.x - mix(-1.25, 1.25, scroll);
+      float scrollWake = smoothstep(.015, .10, scroll) * (1. - smoothstep(.88, 1., scroll))
+        * envelope(scrollBandDist, .04, .28) * (.32 + .68 * scrollEnergy);
+      float scrollLip = scrollWake * envelope(scrollBandDist, .005, .055);
+      vec2 scrollBend = vec2(0., sin(scrollBandDist * 26.) * scrollWake * .011);
+
       // Interactive tap/click refractive shockwave inside medallion
       float tapWave = 0.;
       float tapLip = 0.;
@@ -297,7 +325,7 @@ const fragmentSource = `
         tapLip = max(tapLip, pulse2 * pulse2);
       }
 
-      float anyRefraction = clamp(max(introWake, tapWave), 0., 1.);
+      float anyRefraction = clamp(max(max(introWake, tapWave), scrollWake), 0., 1.);
 
       // Spherical dome normal for subtle glass sheen & iridescent fresnel edge
       float domeZ = sqrt(max(.06, 1. - min(.94, localR2)));
@@ -308,13 +336,13 @@ const fragmentSource = `
       float ndh2 = ndh * ndh;
       float ndh4 = ndh2 * ndh2;
       float ndh8 = ndh4 * ndh4;
-      float spec = ndh8 * ndh8 * ndh4; // ~pow(ndh, 20) without pow()
+      float spec = ndh8 * ndh8 * ndh4;
       float f1 = 1. - N.z;
       float fresnel = f1 * f1 * f1;
 
       if (uQuality > .5 || anyRefraction > .005) {
         vec2 sampleUv = baseImgUv;
-        float parallaxMag = uQuality > .5 ? uPointerActive : 0.;
+        float parallaxMag = uQuality > .5 ? max(uPointerActive, scroll * .55) : 0.;
 
         float faceMask = 1. - smoothstep(.35, .86, length((discLocal - vec2(0., .06)) / vec2(.56, .62)));
         vec3 probe = texture2D(artwork, clamp(baseImgUv, .01, .99)).rgb;
@@ -325,20 +353,21 @@ const fragmentSource = `
 
         if (uQuality > .5) {
           float depth = mix(-.55, 1.0, clamp(faceMask * .55 + greenPop * .65, 0., 1.));
-          sampleUv -= uPointer * depth * .014 * parallaxMag;
+          vec2 combinedParallax = uPointer * uPointerActive + vec2(0., scroll * .55);
+          sampleUv -= combinedParallax * depth * .014;
           vec2 smokeDrift = vec2(
-            sin(baseImgUv.y * 22. - uTime * 1.45 + baseImgUv.x * 8.) * .0032,
-            cos(baseImgUv.x * 16. - uTime * 1.1) * .0022
+            sin(baseImgUv.y * 22. - uTime * 1.45 - scroll * 4.5 + baseImgUv.x * 8.) * .0034,
+            cos(baseImgUv.x * 16. - uTime * 1.1 - scroll * 3.2) * .0024
           );
           sampleUv += smokeDrift * smokeMask;
         }
 
-        vec2 refracted = clamp(sampleUv + introBend + tapBend, .005, .995);
+        vec2 refracted = clamp(sampleUv + introBend + tapBend + scrollBend, .005, .995);
         vec3 texCol = texture2D(artwork, refracted).rgb;
 
-        float fringe = introLip * .0065 + tapLip * .0075 + anyRefraction * .0028;
+        float fringe = introLip * .0065 + tapLip * .0075 + scrollLip * .005 + anyRefraction * .0025;
         if (fringe > .0004) {
-          vec2 fDir = tapWave > introWake ? pulse1Dir : introNormal;
+          vec2 fDir = tapWave > introWake ? pulse1Dir : (scrollWake > introWake ? vec2(0., 1.) : introNormal);
           texCol.r = texture2D(artwork, clamp(refracted + fDir * fringe, .005, .995)).r;
           texCol.b = texture2D(artwork, clamp(refracted - fDir * fringe, .005, .995)).b;
         }
@@ -350,7 +379,7 @@ const fragmentSource = `
 
         float shimmer = .8 + .2 * sin(introAcross * 26. + localR * 12.);
         texCol = mix(texCol, vec3(.86, .98, 1.), introLip * .36 * shimmer);
-        texCol = mix(texCol, primaryAccent, tapLip * .32);
+        texCol = mix(texCol, primaryAccent, tapLip * .32 + scrollLip * .24);
         texCol = mix(texCol, lavenderCol, introEcho * .16);
 
         float fullCover = uQuality > .5 ? max(anyRefraction, max(parallaxMag * .95, smokeMask * .88)) : anyRefraction;
@@ -358,7 +387,7 @@ const fragmentSource = `
         innerRgb = texCol * innerAlpha;
       }
 
-      vec3 glassHighlight = mix(vec3(.92, .98, 1.), primaryAccent, .38) * spec * (.09 + .13 * uPointerActive);
+      vec3 glassHighlight = mix(vec3(.92, .98, 1.), primaryAccent, .40) * spec * (.09 + .13 * uPointerActive + scroll * .10);
       vec3 edgeIridescence = mix(secondaryAccent, primaryAccent, rimAlign) * fresnel * (.12 + .16 * uPointerActive + totalPulseOuter * .30);
       innerRgb += (glassHighlight + edgeIridescence) * discMask;
     }
@@ -449,6 +478,8 @@ export function createCrestWave({ emblem, orbitSystem }) {
     discRadius: gl.getUniformLocation(program, 'uDiscRadius'),
     mode: gl.getUniformLocation(program, 'uMode'),
     quality: gl.getUniformLocation(program, 'uQuality'),
+    scroll: gl.getUniformLocation(program, 'uScroll'),
+    scrollVel: gl.getUniformLocation(program, 'uScrollVel'),
     pointer: gl.getUniformLocation(program, 'uPointer'),
     pointerActive: gl.getUniformLocation(program, 'uPointerActive'),
     pulseOrigin: gl.getUniformLocation(program, 'uPulseOrigin'),
@@ -483,7 +514,7 @@ export function createCrestWave({ emblem, orbitSystem }) {
   const medallion = emblem.closest('.crest-stage__medallion') || emblem;
   let lowPower = detectLowPower();
   let hasSize = false;
-  let discRadius = 0.258;
+  let discRadius = 0.25;
   let startTime;
   let lastDrawTime = 0;
   let slowFrames = 0;
@@ -495,6 +526,9 @@ export function createCrestWave({ emblem, orbitSystem }) {
   let pointerActive = 0;
   let targetMode = 0;
   let mode = 0;
+  let targetScroll = 0;
+  let scroll = 0;
+  let scrollVel = 0;
   let activeUntil = 0;
   const pulses = [
     { x: 0, y: 0, start: -1e9 },
@@ -532,6 +566,16 @@ export function createCrestWave({ emblem, orbitSystem }) {
     activeUntil = performance.now() + 10000;
   }
 
+  function setScroll(nextScroll) {
+    const clamped = clamp(nextScroll, 0, 1);
+    const delta = clamped - targetScroll;
+    if (Math.abs(delta) > 0.0005) {
+      targetScroll = clamped;
+      scrollVel = clamp(scrollVel + Math.abs(delta) * 5.5, 0, 1);
+      activeUntil = performance.now() + 5000;
+    }
+  }
+
   function pulse(nx = 0, ny = 0) {
     const now = performance.now();
     const slot = pulses[nextPulseSlot];
@@ -559,15 +603,15 @@ export function createCrestWave({ emblem, orbitSystem }) {
     const p0Age = (time - pulses[0].start) / pulseDuration;
     const p1Age = (time - pulses[1].start) / pulseDuration;
     const hasPulse = (p0Age >= 0 && p0Age < 1) || (p1Age >= 0 && p1Age < 1);
+    const scrollMoving = Math.abs(targetScroll - scroll) > 0.002 || scrollVel > 0.015;
 
-    // On mobile/low-power, cap ambient animation to ~28fps and auto-settle after idle
-    // while keeping opening sweep & tap shockwaves silky 60fps.
-    if (lowPower && !introActive && !hasPulse) {
+    // On mobile/low-power, cap idle ambient to ~28fps and settle after idle,
+    // while keeping scroll morphs, opening sweep, and tap ripples crisp.
+    if (lowPower && !introActive && !hasPulse && !scrollMoving) {
       if (time > activeUntil) return false;
       if (lastDrawTime && time - lastDrawTime < 34) return true;
     }
 
-    // Adaptive fallback: if a desktop GPU consistently drops below ~18fps, step down tier once.
     if (!lowPower && lastDrawTime) {
       const dt = time - lastDrawTime;
       if (dt > 55 && dt < 280) {
@@ -586,10 +630,14 @@ export function createCrestWave({ emblem, orbitSystem }) {
 
     const smooth = 1 - Math.exp(-dtSec * 8.5);
     const modeSmooth = 1 - Math.exp(-dtSec * 5.5);
+    const scrollSmooth = 1 - Math.exp(-dtSec * 12.0);
     pointerX += (targetPointerX - pointerX) * smooth;
     pointerY += (targetPointerY - pointerY) * smooth;
     pointerActive += (targetPointerActive - pointerActive) * smooth;
     mode += (targetMode - mode) * modeSmooth;
+    scroll += (targetScroll - scroll) * scrollSmooth;
+    scrollVel *= Math.exp(-dtSec * 4.5);
+    if (scrollVel < 0.002) scrollVel = 0;
 
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform1f(uniforms.time, (elapsed * 0.001) % 600);
@@ -597,6 +645,8 @@ export function createCrestWave({ emblem, orbitSystem }) {
     gl.uniform1f(uniforms.discRadius, discRadius);
     gl.uniform1f(uniforms.mode, mode);
     gl.uniform1f(uniforms.quality, lowPower ? 0 : 1);
+    gl.uniform1f(uniforms.scroll, scroll);
+    gl.uniform1f(uniforms.scrollVel, scrollVel);
     gl.uniform2f(uniforms.pointer, pointerX, pointerY);
     gl.uniform1f(uniforms.pointerActive, pointerActive);
     gl.uniform2f(uniforms.pulseOrigin, pulses[0].x, pulses[0].y);
@@ -615,5 +665,5 @@ export function createCrestWave({ emblem, orbitSystem }) {
     release();
   }
 
-  return { resize, draw, dispose, setPointer, setMode, pulse, wake };
+  return { resize, draw, dispose, setPointer, setMode, setScroll, pulse, wake };
 }

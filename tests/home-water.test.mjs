@@ -24,12 +24,28 @@ function preview(reduced = false, fine = true, { withCrestStage = false } = {}) 
   const root = make(), story = make(), publicShell = make(), svg = make(), orbitSystem = make(), family = make();
   const crestStage = withCrestStage ? make(550, 80, 500, 500) : null;
   const crestTrigger = withCrestStage ? make(105, 105, 290, 290) : null;
-  const warChip = withCrestStage ? make() : null;
-  const familyChip = withCrestStage ? make() : null;
+  const warChip = withCrestStage ? make(12, 78, 150, 48) : null;
+  const familyChip = withCrestStage ? make(410, 440, 178, 48) : null;
+  const warTether = withCrestStage ? make() : null;
+  const familyTether = withCrestStage ? make() : null;
+  const warPort = withCrestStage ? make() : null;
+  const familyPort = withCrestStage ? make() : null;
+  const warSocket = withCrestStage ? make() : null;
+  const familySocket = withCrestStage ? make() : null;
   if (withCrestStage) {
+    orbitSystem.offsetWidth = 600;
+    orbitSystem.offsetHeight = 600;
     warChip.setAttribute('data-crest-mode', 'war');
     familyChip.setAttribute('data-crest-mode', 'family');
-    crestStage.querySelector = selector => selector === '[data-crest-trigger]' ? crestTrigger : null;
+    crestStage.querySelector = selector => new Map([
+      ['[data-crest-trigger]', crestTrigger],
+      ['[data-crest-tether="war"]', warTether],
+      ['[data-crest-tether="family"]', familyTether],
+      ['[data-crest-port="war"]', warPort],
+      ['[data-crest-port="family"]', familyPort],
+      ['[data-crest-socket="war"]', warSocket],
+      ['[data-crest-socket="family"]', familySocket],
+    ]).get(selector) || null;
     crestStage.querySelectorAll = selector => selector === '[data-crest-mode]' ? [warChip, familyChip] : [];
   }
   const cards = [make(52, 2200, 500, 400), make(580, 2200, 500, 400), make(52, 2620, 500, 400), make(580, 2620, 500, 400)];
@@ -61,7 +77,7 @@ function preview(reduced = false, fine = true, { withCrestStage = false } = {}) 
   };
   vm.runInNewContext(source, { document, window });
   const flush = () => { const pending = [...frames.values()]; frames.clear(); pending.forEach(callback => callback()); };
-  return { shell, hero, cards, family, orbitSystem, crestStage, crestTrigger, warChip, familyChip, publicShell, svg, root, nodes, frames, preference, window, document, events, resizeTargets, flush, reads: () => pointReads, intersect: entries => intersectionCallback(entries), resize: () => resizeCallback(), mutation: () => mutationCallback(), changeMotion: enabled => { preference.matches = enabled; preferenceChange(); } };
+  return { shell, hero, cards, family, orbitSystem, crestStage, crestTrigger, warChip, familyChip, warTether, familyTether, warSocket, familySocket, publicShell, svg, root, nodes, frames, preference, window, document, events, resizeTargets, flush, reads: () => pointReads, intersect: entries => intersectionCallback(entries), resize: () => resizeCallback(), mutation: () => mutationCallback(), changeMotion: enabled => { preference.matches = enabled; preferenceChange(); } };
 }
 
 test('water scroll work is passive, coalesced and stops when idle', () => {
@@ -188,16 +204,47 @@ test('intersection state independently pauses the hero, family meters and Life s
   assert.equal(page.frames.size, 0);
 });
 
-test('hero replaces generic orbit rings with the interactive carapace crest stage', () => {
+test('hero replaces generic orbit rings with docked carapace modules and scroll shader', () => {
   assert.doesNotMatch(indexHtml, /observatory-orbit__ring|observatory-orbit__axis|observatory-orbit__ticks|EVERY ORBIT/);
   assert.match(indexHtml, /data-crest-stage/);
   assert.match(indexHtml, /data-crest-trigger/);
   assert.match(indexHtml, /class="crest-stage__frame"/);
+  assert.match(indexHtml, /class="crest-stage__chassis"/);
+  assert.match(indexHtml, /data-crest-tether="war"/);
+  assert.match(indexHtml, /data-crest-tether="family"/);
+  assert.match(indexHtml, /class="crest-stage__chip-inner"/);
   assert.match(indexHtml, /data-crest-mode="war"/);
   assert.match(indexHtml, /data-crest-mode="family"/);
   assert.match(crestStageSource, /detectLowPower/);
+  assert.match(crestStageSource, /uniform float uScroll/);
   assert.match(crestStageSource, /maxPixels = lowPower \? 360 : 620/);
   assert.match(crestStageSource, /time - lastDrawTime < 34/);
+});
+
+test('crest stage docks badge tethers and drives hero scroll progression without layout reads', () => {
+  const page = preview(false, true, { withCrestStage: true });
+  page.flush();
+  assert.match(page.warTether.getAttribute('d'), /^M 162\.0 102\.0 L .* L 216 114$/);
+  assert.match(page.familyTether.getAttribute('d'), /^M 410\.0 464\.0 L .* L 384 486$/);
+  assert.equal(page.orbitSystem.style.getPropertyValue('--hero-scroll'), '0.0000');
+
+  const rectReads = page.shell.rectReads;
+  page.window.scrollY = 255;
+  page.events.get('scroll').callback();
+  page.flush();
+  const midScroll = Number(page.orbitSystem.style.getPropertyValue('--hero-scroll'));
+  assert.ok(midScroll > 0.4 && midScroll < 0.6, 'hero scroll advances proportionally');
+  assert.equal(page.shell.rectReads, rectReads, 'scroll updates reuse cached layout geometry');
+
+  page.window.scrollY = 0;
+  page.events.get('scroll').callback();
+  page.flush();
+  assert.equal(page.orbitSystem.style.getPropertyValue('--hero-scroll'), '0.0000');
+
+  page.changeMotion(true);
+  page.window.scrollY = 300;
+  page.flush();
+  assert.equal(page.orbitSystem.style.getPropertyValue('--hero-scroll'), '0.0000', 'reduced motion keeps hero scroll static');
 });
 
 test('crest stage chips toggle resonance mode and preview on fine pointers without layout reads', () => {

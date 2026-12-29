@@ -16,6 +16,12 @@
   const crestStage = root.querySelector('[data-crest-stage]');
   const crestTrigger = crestStage ? crestStage.querySelector('[data-crest-trigger]') : null;
   const crestChips = crestStage ? Array.from(crestStage.querySelectorAll('[data-crest-mode]')) : [];
+  const crestTetherWar = crestStage ? crestStage.querySelector('[data-crest-tether="war"]') : null;
+  const crestTetherFamily = crestStage ? crestStage.querySelector('[data-crest-tether="family"]') : null;
+  const crestPortWar = crestStage ? crestStage.querySelector('[data-crest-port="war"]') : null;
+  const crestPortFamily = crestStage ? crestStage.querySelector('[data-crest-port="family"]') : null;
+  const crestSocketWar = crestStage ? crestStage.querySelector('[data-crest-socket="war"]') : null;
+  const crestSocketFamily = crestStage ? crestStage.querySelector('[data-crest-socket="family"]') : null;
   const family = root.querySelector('.landing-family-overview');
   const story = root.querySelector('.landing-rhythm');
   const cards = Array.from(root.querySelectorAll('.landing-rhythm-chapter'));
@@ -46,6 +52,7 @@
   let crestFailed = false;
   let lockedCrestMode = '';
   let previewCrestMode = '';
+  let heroScrollProgress = 0;
   let pulseTimer = 0;
   const clamp = value => Math.max(0, Math.min(1, value));
   const active = () => !document.hidden && !root.classList.contains('hidden');
@@ -64,6 +71,90 @@
     const node = document.createElementNS(ns, name);
     for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
     return node;
+  };
+  // Align the architectural SVG circuit tethers directly to each chamfered badge edge.
+  const updateCrestTethers = () => {
+    if (!orbitSystem || (!crestTetherWar && !crestTetherFamily)) return;
+    const stageW = orbitSystem.offsetWidth;
+    const stageH = orbitSystem.offsetHeight;
+    if (!stageW || !stageH) return;
+    const sx = 600 / stageW;
+    const sy = 600 / stageH;
+
+    const setDiamond = (node, cx, cy, r = 5) => {
+      if (!node) return;
+      node.setAttribute('points', `${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`);
+    };
+
+    const warChip = crestChips.find(node => node.getAttribute('data-crest-mode') === 'war');
+    if (warChip && crestTetherWar) {
+      const left = warChip.offsetLeft * sx;
+      const top = warChip.offsetTop * sy;
+      const right = (warChip.offsetLeft + warChip.offsetWidth) * sx;
+      const bottom = (warChip.offsetTop + warChip.offsetHeight) * sy;
+      const midY = (top + bottom) * .5;
+      let path;
+      let portX;
+      let portY;
+      let anchorX;
+      let anchorY;
+      if (right < 206) {
+        portX = right;
+        portY = midY;
+        anchorX = 216;
+        anchorY = 114;
+        const elbowX = Math.max(portX + 10, anchorX - Math.abs(anchorY - portY) * 1.15);
+        path = `M ${portX.toFixed(1)} ${portY.toFixed(1)} L ${elbowX.toFixed(1)} ${portY.toFixed(1)} L ${anchorX} ${anchorY}`;
+      } else {
+        portX = Math.min(right - 20, Math.max(left + 26, 97));
+        portY = bottom;
+        anchorX = 97;
+        anchorY = 183;
+        const elbowY = Math.min(164, portY + 24);
+        path = `M ${portX.toFixed(1)} ${portY.toFixed(1)} L ${portX.toFixed(1)} ${elbowY.toFixed(1)} L ${anchorX} ${anchorY}`;
+      }
+      crestTetherWar.setAttribute('d', path);
+      if (crestPortWar) {
+        crestPortWar.setAttribute('cx', portX.toFixed(1));
+        crestPortWar.setAttribute('cy', portY.toFixed(1));
+      }
+      setDiamond(crestSocketWar, anchorX, anchorY);
+    }
+
+    const familyChip = crestChips.find(node => node.getAttribute('data-crest-mode') === 'family');
+    if (familyChip && crestTetherFamily) {
+      const left = familyChip.offsetLeft * sx;
+      const top = familyChip.offsetTop * sy;
+      const right = (familyChip.offsetLeft + familyChip.offsetWidth) * sx;
+      const bottom = (familyChip.offsetTop + familyChip.offsetHeight) * sy;
+      const midY = (top + bottom) * .5;
+      let path;
+      let portX;
+      let portY;
+      let anchorX;
+      let anchorY;
+      if (left > 382) {
+        portX = left;
+        portY = midY;
+        anchorX = 384;
+        anchorY = 486;
+        const elbowX = Math.min(portX - 10, anchorX + Math.abs(portY - anchorY) * 1.15);
+        path = `M ${portX.toFixed(1)} ${portY.toFixed(1)} L ${elbowX.toFixed(1)} ${portY.toFixed(1)} L ${anchorX} ${anchorY}`;
+      } else {
+        portX = Math.max(left + 22, Math.min(right - 22, 503));
+        portY = top;
+        anchorX = 503;
+        anchorY = 417;
+        const elbowY = Math.max(436, portY - 24);
+        path = `M ${portX.toFixed(1)} ${portY.toFixed(1)} L ${portX.toFixed(1)} ${elbowY.toFixed(1)} L ${anchorX} ${anchorY}`;
+      }
+      crestTetherFamily.setAttribute('d', path);
+      if (crestPortFamily) {
+        crestPortFamily.setAttribute('cx', portX.toFixed(1));
+        crestPortFamily.setAttribute('cy', portY.toFixed(1));
+      }
+      setDiamond(crestSocketFamily, anchorX, anchorY);
+    }
   };
   const measure = () => {
     const width = shell.clientWidth;
@@ -115,6 +206,7 @@
     head.querySelector('circle').setAttribute('r', railX < 10 ? '13' : '22');
     const shellRect = shell.getBoundingClientRect();
     layout = { width, railX, pageX: shellRect.left || 0, pageY: shellRect.top + window.scrollY, hero: heroBox, orbit: orbitBox, startY, endY: previousY, samples, points, branches: branchPoints, cards: cardLayouts, surface: surfaceBox };
+    updateCrestTethers();
     lastWidth = width;
     dirty = false;
     root.classList.add('water-ready');
@@ -172,7 +264,6 @@
     if (orbitSystem) {
       orbitSystem.classList.remove('is-pulsing');
       clearPulseTimer();
-      // Force restart on rapid clicks without synchronous layout read.
       window.requestAnimationFrame(() => {
         if (!active()) return;
         orbitSystem.classList.add('is-pulsing');
@@ -204,7 +295,7 @@
     crestLoading = true;
     try {
       const [{ createCrestWave }] = await Promise.all([
-        import('./home-crest-wave.js?v=20261229-crest-stage'),
+        import('./home-crest-wave.js?v=20261229-crest-scroll'),
         emblem.decode(),
       ]);
       if (!crestInView()) return;
@@ -214,12 +305,12 @@
         return;
       }
       crestWave.resize();
+      crestWave.setScroll?.(heroScrollProgress);
       const mode = previewCrestMode || lockedCrestMode;
       if (mode) crestWave.setMode?.(mode);
       if (initialPulse) crestWave.pulse?.(initialPulse.nx, initialPulse.ny);
       schedule();
     } catch {
-      // The sculpted SVG frame and crisp emblem stay visible on load or GPU failure.
       crestFailed = true;
       disposeCrestWave();
     } finally {
@@ -264,6 +355,18 @@
     scrollDirty = false;
     const viewY = window.scrollY - layout.pageY;
     const height = Math.max(1, window.innerHeight);
+
+    // Dynamic scroll progression across the hero stage (0 at top -> 1 leaving hero).
+    const heroSpan = Math.max(260, layout.hero.height * .85);
+    const nextHeroScroll = reduced ? 0 : clamp(window.scrollY / heroSpan);
+    heroScrollProgress = nextHeroScroll;
+    hero.style.setProperty('--hero-scroll', nextHeroScroll.toFixed(4));
+    if (orbitSystem) orbitSystem.style.setProperty('--hero-scroll', nextHeroScroll.toFixed(4));
+    if (!reduced && crestWave) {
+      crestWave.setScroll?.(nextHeroScroll);
+      if (crestInView()) schedule();
+    }
+
     const focusY = viewY + height * .68;
     const cursor = atY(focusY);
     for (const node of [flow, bloom]) {
