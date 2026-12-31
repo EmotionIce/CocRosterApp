@@ -198,7 +198,7 @@ test("landing profile upgrades only the exact legacy Home copy", () => {
   assert.equal(profile.network.title, "Progress and move up.");
   assert.equal(profile.proof.title, "Stay on Discord.\nUse your attacks.\nKeep it non-toxic.");
   assert.equal(profile.finalCta.eyebrow, "Your move");
-  assert.equal(profile.finalCta.title, "Open an Introduction ticket with your #Tag. We'll find your TURTLE clan.");
+  assert.equal(profile.finalCta.title, "Share your #Tag on Discord. We'll find your clan.");
 });
 
 test("landing profile upgrades the previous decorative-story copy to the connected member journey", () => {
@@ -216,7 +216,7 @@ test("landing profile upgrades the previous decorative-story copy to the connect
   }, {}, {});
 
   assert.equal(profile.war.title, "Plan and finish both attacks.");
-  assert.equal(profile.war.body, "Opt in when you can play. The clan helps before battle day.");
+  assert.equal(profile.war.body, "Opt in when ready.");
   assert.equal(profile.cwl.title, "Your league. Your spot. Full rewards.");
   assert.equal(profile.extras.title, "Extras.");
   assert.equal(profile.network.title, "Progress and move up.");
@@ -235,13 +235,13 @@ test("landing profile upgrades the replaced clan overview and Life copy without 
     },
   }, {}, {});
 
-  assert.equal(profile.family.eyebrow, "Live clan family");
-  assert.equal(profile.family.title, "The whole clan family, at a glance.");
+  assert.equal(profile.family.eyebrow, "Live rosters");
+  assert.equal(profile.family.title, "The TURTLE family.");
   assert.equal(profile.war.title, "Plan and finish both attacks.");
   assert.equal(profile.cwl.title, "Your league. Your spot. Full rewards.");
   assert.equal(profile.extras.title, "Extras.");
   assert.equal(profile.network.title, "Progress and move up.");
-  assert.equal(profile.finalCta.title, "Open an Introduction ticket with your #Tag. We'll find your TURTLE clan.");
+  assert.equal(profile.finalCta.title, "Share your #Tag on Discord. We'll find your clan.");
 });
 
 test("formats ongoing regular-war and CWL star standings only when fresh score data is available", () => {

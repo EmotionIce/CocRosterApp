@@ -215,6 +215,9 @@ test('hero replaces generic orbit rings with docked carapace modules and scroll 
   assert.match(indexHtml, /class="crest-stage__chip-inner"/);
   assert.match(indexHtml, /data-crest-mode="war"/);
   assert.match(indexHtml, /data-crest-mode="family"/);
+  assert.match(indexHtml, /href="\.\/rosters-theme\.css\?v=20261231-hex-polish"/);
+  assert.doesNotMatch(indexHtml, /A place for every player/);
+  assert.doesNotMatch(indexHtml, /trademark of Supercell/);
   assert.match(crestStageSource, /detectLowPower/);
   assert.match(crestStageSource, /uniform float uScroll/);
   assert.match(crestStageSource, /maxPixels = lowPower \? 360 : 620/);

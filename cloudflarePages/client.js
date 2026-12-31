@@ -182,9 +182,9 @@
             secondaryCtaLabel: "View Rosters",
         },
         discovery: {
-            eyebrow: "Clash of Clans clan family",
-            title: "A clan for every goal. A family to grow with.",
-            body: "TURTLE brings returning players, farmers, war attackers, and top-level competitors into one Clash of Clans clan family. Start where you fit. Move when you are ready.",
+            eyebrow: "Clash of Clans",
+            title: "A clan for every goal.",
+            body: "Start where you fit. Move up when you are ready.",
             lanes: [
                 { label: "Returning", value: "Find your rhythm" },
                 { label: "Farming", value: "Build without pressure" },
@@ -202,8 +202,8 @@
             ],
         },
         family: {
-            eyebrow: "Live clan family",
-            title: "The whole clan family, at a glance.",
+            eyebrow: "Live rosters",
+            title: "The TURTLE family.",
             metaTemplate: "{clanCount} clans \u2022 {playerCount} rostered players",
             loadingMetaText: "Syncing live rosters.",
             playersLabel: "Rostered players",
@@ -213,7 +213,7 @@
         war: {
             eyebrow: "War",
             title: "Plan and finish both attacks.",
-            body: "Opt in when you can play. The clan helps before battle day.",
+            body: "Opt in when ready.",
             highlights: [
                 { label: "Rhythm", value: "Back-to-back Wars" },
                 { label: "Help", value: "Planning support" },
@@ -252,7 +252,7 @@
         },
         finalCta: {
             eyebrow: "Your move",
-            title: "Open an Introduction ticket with your #Tag. We'll find your TURTLE clan.",
+            title: "Share your #Tag on Discord. We'll find your clan.",
             primaryCtaLabel: "Join Discord",
             secondaryCtaLabel: "View Leaderboard",
         },
@@ -486,12 +486,18 @@
         };
 
         replaceExactText("hero", "body", "Join Discord. Share your #Tag. Join the Clan.");
+        replaceExactText("discovery", "eyebrow", "Clash of Clans clan family");
+        replaceExactText("discovery", "title", "A clan for every goal. A family to grow with.");
+        replaceExactText("discovery", "body", "TURTLE brings returning players, farmers, war attackers, and top-level competitors into one Clash of Clans clan family. Start where you fit. Move when you are ready.");
         replaceExactText("journey", "title", "Join the clan that fits and progress within the clan family.");
         replaceExactText("family", "eyebrow", "Live clans");
+        replaceExactText("family", "eyebrow", "Live clan family");
         replaceExactText("family", "title", "Strong rosters");
+        replaceExactText("family", "title", "The whole clan family, at a glance.");
         replaceExactText("network", "title", "Prove yourself and move up.");
         replaceExactText("war", "title", "Opt in. Use hits. Improve.");
         replaceExactText("war", "body", "Organised wars without the noise.");
+        replaceExactText("war", "body", "Opt in when you can play. The clan helps before battle day.");
         replaceExactText("cwl", "title", "Planned lineups. Fair rewards.");
         replaceExactText("cwl", "title", "Every opted-in player gets a clear plan.");
         replaceExactText("extras", "title", "The good stuff between wars.");
@@ -503,6 +509,7 @@
         replaceExactText("finalCta", "eyebrow", "Ready");
         replaceExactText("finalCta", "title", "Enter the TURTLE-family.");
         replaceExactText("finalCta", "title", "Send your #Tag. We will find your TURTLE clan.");
+        replaceExactText("finalCta", "title", "Open an Introduction ticket with your #Tag. We'll find your TURTLE clan.");
 
         const journey = isPlainObject_(profile.journey) ? profile.journey : {};
         const steps = Array.isArray(journey.steps) ? journey.steps : [];

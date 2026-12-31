@@ -1,4 +1,4 @@
-/* One shared frame for water, pointer depth, living crest stage and the home reveals. */
+/* One shared frame for water, pointer depth, living crest stage and whole-page scroll choreography. */
 (() => {
   const root = document.querySelector('[data-landing-experience="observatory"]');
   if (!root || !window.matchMedia) return;
@@ -22,8 +22,12 @@
   const crestPortFamily = crestStage ? crestStage.querySelector('[data-crest-port="family"]') : null;
   const crestSocketWar = crestStage ? crestStage.querySelector('[data-crest-socket="war"]') : null;
   const crestSocketFamily = crestStage ? crestStage.querySelector('[data-crest-socket="family"]') : null;
+  const discovery = root.querySelector('.landing-discovery');
   const family = root.querySelector('.landing-family-overview');
   const story = root.querySelector('.landing-rhythm');
+  const conclusion = root.querySelector('.landing-conclusion');
+  const guidesNav = root.querySelector('.turtle-guides');
+  const scrollSections = [discovery, family, story, conclusion, guidesNav].filter(Boolean);
   const cards = Array.from(root.querySelectorAll('.landing-rhythm-chapter'));
   const cardSet = new Set(cards);
   const visibleCards = new Set();
@@ -55,7 +59,17 @@
   let heroScrollProgress = 0;
   let pulseTimer = 0;
   const clamp = value => Math.max(0, Math.min(1, value));
+  const smoothstep = value => value * value * (3 - 2 * value);
   const active = () => !document.hidden && !root.classList.contains('hidden');
+
+  const hexPoints = (cx, cy, radius) => {
+    const pts = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (Math.PI / 3) * i - Math.PI / 2;
+      pts.push(`${(cx + Math.cos(a) * radius).toFixed(2)},${(cy + Math.sin(a) * radius).toFixed(2)}`);
+    }
+    return pts.join(' ');
+  };
 
   // Layout coordinates deliberately ignore entrance transforms and scroll depth.
   const box = node => {
@@ -169,6 +183,7 @@
       return { node, y: bounds.y + bounds.height / 2 };
     });
     const cardLayouts = cards.map(node => ({ node, ...box(node) }));
+    const sectionLayouts = scrollSections.map(node => ({ node, ...box(node) }));
     const branchPoints = cardLayouts.map(bounds => ({ y: bounds.y - 16, bounds }));
     const anchors = [...points, ...branchPoints].sort((a, b) => a.y - b.y);
     const startX = orbitBox.x + orbitBox.width / 2;
@@ -199,13 +214,34 @@
     }
     ripples.replaceChildren();
     for (const point of points) {
-      point.ripple = makeSvg('ellipse', { cx: railX, cy: point.y, rx: 11, ry: 11 });
-      point.mark = makeSvg('circle', { cx: railX, cy: point.y, r: 2.5, fill: '#d6f76d', opacity: '.2' });
+      point.ripple = makeSvg('polygon', {
+        points: hexPoints(0, 0, railX < 10 ? 7 : 11),
+        transform: `translate(${railX} ${point.y.toFixed(1)})`,
+      });
+      point.mark = makeSvg('polygon', {
+        points: hexPoints(railX, point.y, railX < 10 ? 2.8 : 3.6),
+        fill: '#d6f76d',
+        opacity: '.22',
+      });
       ripples.append(point.ripple, point.mark);
     }
     head.querySelector('circle').setAttribute('r', railX < 10 ? '13' : '22');
     const shellRect = shell.getBoundingClientRect();
-    layout = { width, railX, pageX: shellRect.left || 0, pageY: shellRect.top + window.scrollY, hero: heroBox, orbit: orbitBox, startY, endY: previousY, samples, points, branches: branchPoints, cards: cardLayouts, surface: surfaceBox };
+    layout = {
+      width, railX,
+      pageX: shellRect.left || 0,
+      pageY: shellRect.top + window.scrollY,
+      hero: heroBox,
+      orbit: orbitBox,
+      startY,
+      endY: previousY,
+      samples,
+      points,
+      branches: branchPoints,
+      cards: cardLayouts,
+      sections: sectionLayouts,
+      surface: surfaceBox,
+    };
     updateCrestTethers();
     lastWidth = width;
     dirty = false;
@@ -225,7 +261,7 @@
     return { x: previous.x + (next.x - previous.x) * blend, y: previous.y + (next.y - previous.y) * blend, fraction: previous.fraction + (next.fraction - previous.fraction) * blend };
   };
   const updateWave = progress => {
-    const ease = progress * progress * (3 - 2 * progress);
+    const ease = smoothstep(progress);
     const crest = 118 - ease * 34;
     const depth = 80 - ease * 38;
     const curve = `M -20 ${crest} C 280 ${crest - depth} 580 ${crest + depth} 850 ${crest - 8} S 1220 ${crest - 45} 1460 ${crest - 18}`;
@@ -295,7 +331,7 @@
     crestLoading = true;
     try {
       const [{ createCrestWave }] = await Promise.all([
-        import('./home-crest-wave.js?v=20261229-crest-scroll'),
+        import('./home-crest-wave.js?v=20261231-hex-polish'),
         emblem.decode(),
       ]);
       if (!crestInView()) return;
@@ -382,19 +418,37 @@
     for (const point of layout.points) {
       const arrival = clamp((focusY - point.y + 50) / 220);
       const ring = Math.sin(arrival * Math.PI);
-      point.ripple.setAttribute('rx', (7 + arrival * (layout.railX < 10 ? 5 : 18)).toFixed(2));
-      point.ripple.setAttribute('ry', (11 + arrival * 12).toFixed(2));
-      point.ripple.style.opacity = reduced ? '0' : (ring * .3).toFixed(3);
-      point.mark.setAttribute('opacity', reduced ? '.25' : String(.15 + arrival * .6));
+      const scale = .72 + arrival * (layout.railX < 10 ? .7 : 1.55);
+      const rot = arrival * 30;
+      point.ripple.setAttribute('transform', `translate(${layout.railX} ${point.y.toFixed(1)}) rotate(${rot.toFixed(1)}) scale(${scale.toFixed(3)})`);
+      point.ripple.style.opacity = reduced ? '0' : (ring * .44).toFixed(3);
+      point.mark.setAttribute('opacity', reduced ? '.25' : (.18 + arrival * .72).toFixed(3));
     }
     if (reduced || (layout.surface.y + layout.surface.height > viewY && layout.surface.y < viewY + height)) {
       updateWave(reduced ? .5 : clamp((viewY + height * .9 - layout.surface.y) / (layout.surface.height + height * .42)));
     }
+    // Smooth non-blocking scroll choreography for every Home section.
+    for (const section of layout.sections) {
+      const inBand = reduced || (section.y + section.height > viewY - 120 && section.y < viewY + height + 140);
+      if (!inBand) continue;
+      const enter = reduced ? 1 : smoothstep(clamp((viewY + height * .94 - section.y) / Math.min(340, height * .42)));
+      const mid = section.y + Math.min(section.height * .48, height * .42);
+      const focus = reduced ? .5 : clamp(1 - Math.abs(mid - (viewY + height * .52)) / Math.max(220, height * .72));
+      const progress = reduced ? 1 : clamp((viewY + height * .82 - section.y) / Math.max(200, Math.min(section.height * .8, height * .85)));
+      section.node.style.setProperty('--section-reveal', enter.toFixed(3));
+      section.node.style.setProperty('--section-focus', focus.toFixed(3));
+      section.node.style.setProperty('--section-progress', smoothstep(progress).toFixed(3));
+    }
+    const driftScale = layout.width < 640 ? 5 : 10;
     for (const bounds of layout.cards) {
       if (!reduced && !visibleCards.has(bounds.node)) continue;
       const distance = Math.max(-1, Math.min(1, (bounds.y + bounds.height / 2 - viewY - height / 2) / height));
-      bounds.node.style.setProperty('--life-drift', reduced ? '0px' : (distance * 5).toFixed(2) + 'px');
+      const enter = reduced ? 1 : smoothstep(clamp((viewY + height * .96 - bounds.y) / Math.min(280, height * .36)));
+      const flowProgress = reduced ? 1 : smoothstep(clamp((viewY + height * .82 - bounds.y) / Math.max(160, bounds.height * .56)));
+      bounds.node.style.setProperty('--life-enter', enter.toFixed(3));
+      bounds.node.style.setProperty('--life-drift', reduced ? '0px' : (distance * driftScale).toFixed(2) + 'px');
       bounds.node.style.setProperty('--life-focus', reduced ? '.5' : (1 - Math.abs(distance)).toFixed(3));
+      bounds.node.style.setProperty('--life-flow', flowProgress.toFixed(3));
     }
   };
   const schedule = () => {
@@ -541,13 +595,13 @@
       if (loading) return;
       loading = true;
       try {
-        const { mountClanFinder } = await import('./home-clan-finder.js?v=20261211-replay-view');
+        const { mountClanFinder } = await import('./home-clan-finder.js?v=20261231-hex-polish');
         mountClanFinder(finder);
         finder.removeEventListener('focusin', loadFinder);
         finder.removeEventListener('change', loadFinder);
       } catch {
         finder.querySelector('[data-finder-title]').textContent = 'Find a fit on Discord';
-        finder.querySelector('[data-finder-reason]').textContent = 'Open an Introduction ticket with your player tag and goal.';
+        finder.querySelector('[data-finder-reason]').textContent = 'Share your player tag and goal on Discord.';
         finder.querySelector('[data-finder-actions]').hidden = false;
       } finally {
         loading = false;

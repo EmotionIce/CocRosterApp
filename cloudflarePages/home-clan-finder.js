@@ -75,8 +75,8 @@ export function mountClanFinder(root) {
       setCopy(title, 'Find a fit on Discord');
       setCopy(reason, `Open an Introduction ticket with your player tag and goal so the team can help place your TH${level}.`);
     } else {
-      setCopy(title, 'Your starting point');
-      setCopy(reason, 'Choose a playstyle and Town Hall level to see a suggestion.');
+      setCopy(title, 'Your starting clan');
+      setCopy(reason, 'Pick a playstyle and Town Hall.');
     }
   };
 

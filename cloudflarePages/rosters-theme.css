@@ -1,0 +1,489 @@
+/* Unified TURTLE Obsidian Carapace theme for public Rosters, Leaderboard, and player profiles.
+ * Loaded only on the public shell so admin.html / console.html and legacy styles.css contracts stay untouched. */
+
+body:not(.admin-shell-page):has(.public-shell:not([data-active-view="landing"])){
+  --bg:#090a0d;
+  --surface:#0e1215;
+  --surface2:#12171b;
+  --text:#eef3e8;
+  --muted:#96a39a;
+  --border:rgba(214,247,109,.15);
+  --turtle-lime:#d6f76d;
+  --turtle-teal:#58d8b5;
+  --turtle-violet:#b494ff;
+  --turtle-cream:#f4f7ec;
+  --turtle-gold:#d6f76d;
+  --turtle-border:rgba(214,247,109,.15);
+  --turtle-border-strong:rgba(214,247,109,.32);
+  background:#090a0d;
+}
+
+body:not(.admin-shell-page):has(.public-shell:not([data-active-view="landing"]))::before{
+  background:
+    radial-gradient(880px 440px at 88% -8%, rgba(145,92,245,.11), transparent 60%),
+    radial-gradient(760px 420px at 10% 4%, rgba(46,184,143,.09), transparent 58%),
+    linear-gradient(180deg, #090a0d 0%, #0b0e12 52%, #08090c 100%);
+  opacity:1;
+}
+
+/* Subtle hexagonal carapace backdrop echo at top of public views. */
+body:not(.admin-shell-page):has(.public-shell:not([data-active-view="landing"]))::after{
+  opacity:.18;
+  mix-blend-mode:normal;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='56' height='97' viewBox='0 0 56 97'%3E%3Cpath d='M28 0 L56 16.17 L56 48.5 L28 64.67 L0 48.5 L0 16.17 Z M28 64.67 L28 97 M56 48.5 L56 80.83 M0 48.5 L0 80.83' fill='none' stroke='%23d6f76d' stroke-opacity='.14' stroke-width='.7'/%3E%3C/svg%3E");
+  background-size:56px 97px;
+  mask-image:linear-gradient(180deg, #000 0%, rgba(0,0,0,.22) 260px, transparent 520px);
+  -webkit-mask-image:linear-gradient(180deg, #000 0%, rgba(0,0,0,.22) 260px, transparent 520px);
+}
+
+/* Unified sleek obsidian header across Home, Rosters, and Leaderboard. */
+body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]){
+  --roster-action-edge:rgba(214,247,109,.45);
+  max-width:1320px;
+}
+
+body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-header{
+  --glass-surface-bg:rgba(9,10,13,.95);
+  --glass-surface-bg-fallback:rgba(9,10,13,.98);
+  --glass-surface-border:rgba(214,247,109,.15);
+  --glass-surface-shadow:0 16px 34px rgba(0,0,0,.38);
+  top:0;
+  padding:16px 18px;
+  border-radius:0 0 12px 12px;
+  border-top:0 !important;
+  border-color:rgba(214,247,109,.15) !important;
+  background:
+    linear-gradient(90deg, rgba(214,247,109,.04), transparent 36%, rgba(180,148,255,.045)),
+    rgba(9,10,13,.96);
+}
+
+body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-brand__eyebrow{
+  color:#d6f76d !important;
+  font-size:9px;
+  letter-spacing:.2em;
+}
+
+body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-brand h1{
+  color:#f4f7ec;
+  font-size:16px;
+  font-weight:600;
+  letter-spacing:-.02em;
+}
+
+body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-nav{
+  gap:5px;
+}
+
+body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-nav__item{
+  min-height:40px;
+  padding:0 14px;
+  border:1px solid transparent !important;
+  border-radius:7px !important;
+  background:transparent !important;
+  color:#98a59c !important;
+  font-size:12px;
+  font-weight:550;
+  box-shadow:none !important;
+}
+
+body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-nav__item:hover{
+  border-color:rgba(214,247,109,.18) !important;
+  background:rgba(214,247,109,.06) !important;
+  color:#f4f7ec !important;
+}
+
+body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-nav__item--toggle.is-active{
+  border-color:rgba(214,247,109,.28) !important;
+  background:linear-gradient(180deg, rgba(214,247,109,.10), rgba(214,247,109,.03)) !important;
+  color:#f4f7ec !important;
+  box-shadow:inset 0 -2px 0 #d6f76d !important;
+}
+
+/* Unified search & clan-jump toolbar (replaces clashing turquoise bar and offset shadow). */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-toolbar{
+  --roster-toolbar-surface:linear-gradient(155deg, rgba(16,22,24,.96), rgba(10,13,16,.98));
+  --roster-toolbar-border:rgba(214,247,109,.16);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-toolbar__search,
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-mobile-navigator{
+  border-color:rgba(214,247,109,.16);
+  background:linear-gradient(155deg, rgba(15,21,23,.95), rgba(10,13,16,.98));
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-toolbar__field .search-input{
+  border:1px solid rgba(196,216,206,.15);
+  border-radius:7px;
+  background:#090c0f;
+  color:#f0f5ea;
+  transition:border-color .18s ease, box-shadow .18s ease;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-toolbar__field .search-input:focus{
+  border-color:rgba(214,247,109,.48);
+  box-shadow:0 0 0 3px rgba(214,247,109,.10);
+  outline:none;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-mobile-navigator__select{
+  border:1px solid rgba(214,247,109,.24);
+  border-radius:6px;
+  background-color:#090d10;
+  background-image:
+    linear-gradient(45deg, transparent 50%, #d6f76d 50%),
+    linear-gradient(135deg, #d6f76d 50%, transparent 50%);
+  box-shadow:none;
+  color:#eff4ea;
+  transition:border-color .18s ease, background-color .18s ease;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-mobile-navigator__select:hover{
+  border-color:rgba(214,247,109,.46);
+  background-color:#11191a;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-mobile-navigator__select:focus-visible{
+  outline:2px solid #d6f76d;
+  outline-offset:2px;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-mobile-navigator__route{
+  background:
+    radial-gradient(circle at 3px 3px, #d6f76d 0 1.7px, transparent 2px),
+    radial-gradient(circle at 12px 11px, #b494ff 0 1.7px, transparent 2px),
+    linear-gradient(135deg, transparent 45%, rgba(214,247,109,.45) 46% 53%, transparent 54%);
+}
+
+/* Desktop left roster navigator: hexagonal carapace cells. */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-navigator{
+  border:1px solid rgba(214,247,109,.16);
+  border-radius:12px;
+  background:linear-gradient(180deg, rgba(14,19,21,.95), rgba(9,12,15,.97));
+  box-shadow:0 18px 38px rgba(0,0,0,.38);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-navigator__toggle-mark{
+  border-color:rgba(214,247,109,.32);
+  border-radius:0;
+  clip-path:polygon(50% 0%, 93.3% 25%, 93.3% 75%, 50% 100%, 6.7% 75%, 6.7% 25%);
+  background:
+    radial-gradient(circle at 50% 7px, #d6f76d 0 1.6px, transparent 2px),
+    radial-gradient(circle at 50% 14.5px, #58d8b5 0 1.6px, transparent 2px),
+    radial-gradient(circle at 50% 22px, #b494ff 0 1.6px, transparent 2px),
+    linear-gradient(155deg, rgba(214,247,109,.12), #0d1316);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-navigator__toggle-mark::before{
+  background:linear-gradient(#d6f76d, #58d8b5 55%, #b494ff);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-navigator__list::before{
+  background:linear-gradient(180deg, rgba(214,247,109,.5), rgba(88,216,181,.36), rgba(180,148,255,.32));
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-navigator__link.is-current{
+  border-color:rgba(214,247,109,.30);
+  background:linear-gradient(90deg, rgba(214,247,109,.10), transparent 95%);
+  color:#f4f7ec;
+  filter:drop-shadow(0 0 8px rgba(214,247,109,.28));
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-navigator__index{
+  width:28px;
+  height:32px;
+  border:0;
+  border-radius:0;
+  clip-path:polygon(50% 0%, 93.3% 25%, 93.3% 75%, 50% 100%, 6.7% 75%, 6.7% 25%);
+  background:linear-gradient(160deg, #1b2427, #111619);
+  color:#98a89f;
+  font-weight:750;
+  box-shadow:none;
+  transition:background .2s ease, color .2s ease, transform .2s ease;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-navigator__link:hover .roster-navigator__index{
+  background:#223027;
+  color:#d6f76d;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-navigator__link.is-current .roster-navigator__index{
+  border:0;
+  background:linear-gradient(145deg, #e5ff94, #b8e858);
+  color:#0a0f08;
+  box-shadow:none;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-navigator__marker{
+  background:linear-gradient(180deg, #d6f76d, #58d8b5);
+  box-shadow:0 0 14px rgba(214,247,109,.45);
+}
+
+/* Roster tactical headers: unified obsidian carapace palette + hex mesh + chamfered action button. */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head{
+  --war-clan:214,247,109;
+  --war-opponent:232,106,88;
+  border:1px solid rgba(214,247,109,.19);
+  border-radius:10px;
+  background:
+    linear-gradient(125deg, rgba(16,22,24,.98), rgba(10,13,16,.99) 56%, rgba(13,15,20,.98)) padding-box;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.045),
+    0 18px 40px rgba(0,0,0,.32);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head::before{
+  background:
+    linear-gradient(90deg, rgba(var(--war-clan),.05), transparent 42%, rgba(var(--war-opponent),.055)),
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='44' height='76' viewBox='0 0 44 76'%3E%3Cpath d='M22 0 L44 12.7 L44 38.1 L22 50.8 L0 38.1 L0 12.7 Z M22 50.8 L22 76 M44 38.1 L44 63.5 M0 38.1 L0 63.5' fill='none' stroke='%23d6f76d' stroke-opacity='.09' stroke-width='.75'/%3E%3C/svg%3E");
+  background-size:auto, 44px 76px;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head::after{
+  height:1.5px;
+  background:linear-gradient(90deg, rgba(var(--war-clan),.72), rgba(180,210,196,.24) 50%, rgba(var(--war-opponent),.68));
+}
+
+/* CWL uses Bioluminescent Emerald vs Arcane Elixir Violet (replacing hot neon pink). */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head--cwl{
+  --war-clan:88,216,181;
+  --war-opponent:174,132,255;
+  border-color:rgba(130,196,210,.20);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head--prep{
+  --war-clan:88,216,181;
+  --war-opponent:214,247,109;
+  border-color:rgba(88,216,181,.24);
+  background:
+    linear-gradient(125deg, rgba(13,22,22,.98), rgba(9,13,15,.99) 56%, rgba(12,19,17,.98)) padding-box;
+}
+
+/* Hexagonal clan crest badge echoing the Home carapace. */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head__crest{
+  clip-path:polygon(50% 0%, 93.3% 25%, 93.3% 75%, 50% 100%, 6.7% 75%, 6.7% 25%);
+  border:0;
+  border-radius:0;
+  background:linear-gradient(150deg, rgba(var(--war-clan),.24), rgba(16,22,24,.94));
+  color:rgb(var(--war-clan));
+  box-shadow:inset 0 0 14px rgba(var(--war-clan),.18);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head__eyebrow{
+  color:rgb(var(--war-clan));
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head h2{
+  color:#f4f7ec;
+}
+
+/* Hex-chamfered "Open in-game" button matching Home's chamfered badges. */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head__clan-link{
+  border:1px solid rgba(var(--war-clan),.38) !important;
+  border-radius:0 !important;
+  clip-path:polygon(8px 0, 100% 0, 100% calc(100% - 8px), calc(100% - 8px) 100%, 0 100%, 0 8px);
+  background:linear-gradient(150deg, rgba(var(--war-clan),.12), rgba(11,15,17,.94)) !important;
+  color:#eef4ea !important;
+  box-shadow:none !important;
+  letter-spacing:.04em;
+  text-transform:uppercase;
+  font-size:10px;
+  font-weight:750;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head__clan-link:hover{
+  border-color:rgba(var(--war-clan),.72) !important;
+  background:linear-gradient(150deg, rgba(var(--war-clan),.22), rgba(14,21,21,.96)) !important;
+  color:#ffffff !important;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-war-versus::before{
+  background:linear-gradient(160deg, #13191d, #0a0d10);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-command-row{
+  border-top:1px solid rgba(196,216,206,.10);
+  background:rgba(8,11,14,.68);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head-metric__label{
+  color:#8f9f96;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-head-metric__value{
+  color:#e8f1e2;
+}
+
+/* Section labels ("In war", "In lineup", "Out of lineup", "Players") with hex-diamond pip. */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-card h3{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  color:#b6c6bc;
+  font-size:11px;
+  font-weight:700;
+  letter-spacing:.14em;
+  text-transform:uppercase;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-card h3::before{
+  content:"";
+  width:6px;
+  height:6px;
+  flex:none;
+  background:#d6f76d;
+  transform:rotate(45deg);
+  opacity:.78;
+}
+
+/* Sleek obsidian player cards (replaces muddy brown/tan surfaces and clashing baby-blue text). */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card{
+  border:1px solid rgba(196,216,206,.13) !important;
+  border-radius:8px;
+  background:
+    linear-gradient(115deg, rgba(214,247,109,.035), transparent 34%),
+    linear-gradient(180deg, #101518, #0b0e11) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.04),
+    0 6px 16px rgba(0,0,0,.26) !important;
+  transition:border-color .18s ease, transform .18s ease, box-shadow .18s ease;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card:hover{
+  border-color:rgba(214,247,109,.36) !important;
+  background:
+    linear-gradient(115deg, rgba(214,247,109,.07), transparent 40%),
+    linear-gradient(180deg, #131a1d, #0c1013) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(214,247,109,.14),
+    0 10px 22px rgba(0,0,0,.34) !important;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-card-header{
+  border-bottom:1px solid rgba(196,216,206,.10);
+  background:linear-gradient(90deg, rgba(214,247,109,.03), transparent 72%);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-card-header .player-name{
+  color:#f0f5ea;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-card-header .player-info-badge{
+  border-color:rgba(196,216,206,.22) !important;
+  color:#95a59c !important;
+}
+
+/* Harmonized soft arcane-lavender Discord accent matching TURTLE's violet palette. */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-card-header .player-discord-line{
+  color:#b9a8ff;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-form-readout{
+  color:var(--form-tone, #92a098);
+}
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-form-readout.tone-low{ --form-tone:#e87c6f; }
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-form-readout.tone-fair{ --form-tone:#efc478; }
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-form-readout.tone-good{ --form-tone:#6de7c7; }
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-form-readout.tone-strong{ --form-tone:#d6f76d; }
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-stats-row :is(.player-th, .player-league){
+  border-right:1px solid rgba(196,216,206,.10);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-stats-row .player-th{
+  background:linear-gradient(180deg, rgba(16,22,25,.92), rgba(10,14,16,.88));
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-stats-row .player-league{
+  background:linear-gradient(180deg, rgba(20,26,30,.88), rgba(12,16,19,.92));
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-stats-row .player-cwl--attacks{
+  border:1px solid rgba(214,247,109,.20);
+  border-radius:5px;
+  background:#11181b;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card .player-stats-row .player-cwl--attacks.alert{
+  border-color:rgba(232,106,88,.48);
+  background:rgba(120,38,34,.28);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-stats-row :is(.player-stat-glyph, .player-cwl-label){
+  color:#98ab9f;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-stats-row .player-cwl-value{
+  color:#eef5e6;
+}
+
+/* CWL 7-day star strip tiles harmonized with obsidian-emerald palette. */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-cwl-day{
+  border-color:rgba(196,216,206,.14);
+  background:#10161a;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-cwl-day.is-attacked{
+  border-color:rgba(214,247,109,.26);
+  background:linear-gradient(180deg, rgba(214,247,109,.08), rgba(14,19,21,.95));
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-cwl-day.is-pending{
+  border-color:rgba(88,216,181,.38);
+  background:rgba(88,216,181,.09);
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .player-cwl-day.is-missed{
+  border-color:rgba(232,106,88,.36);
+  background:rgba(232,106,88,.10);
+}
+
+/* Swap suggestions & missing player panels harmonized. */
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-suggestion-banner,
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-missing-panel{
+  border:1px solid rgba(214,247,109,.16) !important;
+  border-radius:8px;
+  background:linear-gradient(135deg, rgba(16,22,24,.94), rgba(10,13,16,.97)) !important;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-suggestion-banner__eyebrow{
+  color:#d6f76d !important;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-section-toggle{
+  border:1px solid rgba(214,247,109,.26) !important;
+  border-radius:5px !important;
+  background:rgba(214,247,109,.08) !important;
+  color:#ebf5dc !important;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card.suggest-bench .player-suggestion-note{
+  border-color:rgba(232,106,88,.38);
+  background:rgba(232,106,88,.10);
+  color:#f5b4aa;
+}
+
+body:not(.admin-shell-page) .public-shell[data-active-view="rosters"] .roster-player-card.suggest-in .player-suggestion-note{
+  border-color:rgba(88,216,181,.38);
+  background:rgba(88,216,181,.10);
+  color:#a8f0dc;
+}
+
+/* Leaderboard & Player Profile modal obsidian carapace alignment. */
+body:not(.admin-shell-page) .public-shell[data-active-view="leaderboard"] .card,
+body:not(.admin-shell-page) .public-shell[data-active-view="leaderboard"] .season-event-card,
+body:not(.admin-shell-page) .profile-modal__dialog{
+  border-color:rgba(214,247,109,.17) !important;
+  background:linear-gradient(160deg, #11161a, #0a0d10) !important;
+}
+
+@media (max-width: 640px){
+  body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-header{
+    padding:12px 14px;
+    border-radius:0 0 10px 10px;
+  }
+  body:not(.admin-shell-page) .public-shell:not([data-active-view="landing"]) .public-nav__item{
+    min-height:36px;
+    padding:0 11px;
+    font-size:11px;
+  }
+}

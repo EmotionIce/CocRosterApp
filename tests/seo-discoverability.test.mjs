@@ -54,10 +54,11 @@ test("important recruiting claims are visible to visitors and crawlers alike", (
   assert.ok(introduction, "expected the clan-family introduction before the finder");
   assert.doesNotMatch(introduction[0], /\bhidden\b|display\s*:\s*none/i);
   assert.equal((discovery[0].match(/type="radio" name="landingPlaystyle"/g) || []).length, 4);
-  for (const phrase of ["Clash of Clans", "clan family", "returning players", "top-level competitors", "higher CWL"]) {
+  for (const phrase of ["Clash of Clans", "Returning", "Farming", "War-focused", "Competitive", "higher CWL"]) {
     assert.match(discovery[0], new RegExp(phrase, "i"));
   }
-  assert.match(discovery[0], /not endorsed by or affiliated with Supercell/i);
+  assert.doesNotMatch(indexHtml, /A place for every player\./i);
+  assert.doesNotMatch(indexHtml, /not endorsed by or affiliated with Supercell/i);
 
   const landing = indexHtml.match(/<section id="publicViewLanding"[\s\S]*?<section id="publicViewRosters"/);
   assert.ok(landing, "expected crawlable Home content");
@@ -107,13 +108,14 @@ test("landing selling points use visitor-visible scroll stories instead of crawl
 test("crawlable landing fallbacks match the compact managed profile copy", () => {
   for (const phrase of [
     "One Discord. Every way to play.",
-    "The whole clan family, at a glance.",
+    "A clan for every goal.",
+    "The TURTLE family.",
     "Plan and finish both attacks.",
     "Your league. Your spot. Full rewards.",
     "Extras.",
     "Progress and move up.",
     "Stay on Discord.",
-    "Open an Introduction ticket with your #Tag. We'll find your TURTLE clan.",
+    "Share your #Tag on Discord. We'll find your clan.",
   ]) {
     const exactPhrase = new RegExp(phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
     assert.match(indexHtml, exactPhrase);
