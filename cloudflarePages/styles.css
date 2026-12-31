@@ -13662,6 +13662,51 @@ body.admin-shell-page .roster-admin-actions{
   margin-left:auto;
 }
 
+body.admin-shell-page .roster-player-card .player-top{
+  display:grid;
+  grid-template-columns:minmax(0, 1fr);
+  align-items:start;
+  gap:8px;
+}
+
+body.admin-shell-page .roster-player-card .player-left,
+body.admin-shell-page .roster-player-card .player-right{
+  width:100%;
+  min-width:0;
+}
+
+body.admin-shell-page .roster-player-card .player-name-row{
+  min-width:0;
+  max-width:100%;
+  align-items:center;
+  gap:6px;
+}
+
+body.admin-shell-page .roster-player-card .player-name{
+  white-space:normal;
+  overflow:visible;
+  text-overflow:clip;
+  overflow-wrap:anywhere;
+  line-height:1.25;
+}
+
+body.admin-shell-page .roster-player-card .player-right{
+  justify-content:flex-start;
+  gap:6px;
+  flex-wrap:nowrap;
+}
+
+body.admin-shell-page .roster-player-card .player-cwl{
+  margin-left:auto;
+}
+
+body.admin-shell-page .roster-player-card .player-cwl.player-cwl--days{
+  flex:1 1 0;
+  width:auto;
+  min-width:0;
+  max-width:240px;
+}
+
 @media (max-width: 520px){
   body.admin-shell-page .cwl-prep-requirements[open]{
     width:100%;

@@ -45,7 +45,7 @@ test("admin roster preview keeps its mobile layout compact and mirrored", () => 
   assert.equal(extractPreviewMobileRules(adminHtml), extractPreviewMobileRules(consoleHtml));
   for (const [name, html] of [["admin.html", adminHtml], ["console.html", consoleHtml]]) {
     assert.ok(!html.includes(verboseHelp), name + " still exposes the verbose CWL helper");
-    assert.match(html, /styles\.css\?v=20261211-attack-trend/, name);
+    assert.match(html, /styles\.css\?v=20261231-admin-player-names/, name);
     assert.match(html, cloudflareClientScript, name);
     assert.match(html, /#adminTabPreview \.admin-section-head--row \{\s*grid-template-columns: minmax\(0, 1fr\);/, name);
     assert.match(html, /#adminTabPreview \.admin-section-actions #buildCwlPrepRostersBtn \{\s*flex-basis: 100%;/, name);
@@ -58,6 +58,22 @@ test("admin roster preview keeps its mobile layout compact and mirrored", () => 
   assert.match(clientCode, /roster-card--collapsed/);
   assert.match(styles, /body\.admin-shell-page \.roster-head__toggle\[aria-expanded="false"\]::before/);
   assert.match(styles, /body\.admin-shell-page \.roster-card--collapsed > :not\(\.roster-head\)/);
+  const adminDesktopStyles = styles.slice(
+    styles.indexOf("body.admin-shell-page .roster-admin-actions{"),
+    styles.indexOf("@media (max-width: 520px){"),
+  );
+  assert.match(
+    adminDesktopStyles,
+    /body\.admin-shell-page \.roster-player-card \.player-top\{[\s\S]*?display:grid;[\s\S]*?grid-template-columns:minmax\(0, 1fr\);/,
+  );
+  assert.match(
+    adminDesktopStyles,
+    /body\.admin-shell-page \.roster-player-card \.player-name\{[\s\S]*?white-space:normal;[\s\S]*?overflow-wrap:anywhere;/,
+  );
+  assert.match(
+    adminDesktopStyles,
+    /body\.admin-shell-page \.roster-player-card \.player-cwl\.player-cwl--days\{[\s\S]*?flex:1 1 0;[\s\S]*?width:auto;[\s\S]*?min-width:0;/,
+  );
   assert.match(
     styles,
     /@media \(max-width: 520px\)\{[\s\S]*?body\.admin-shell-page \.roster-player-card \.player-top\{[\s\S]*?grid-template-columns:minmax\(0, 1fr\);/,
