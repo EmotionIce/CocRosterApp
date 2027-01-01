@@ -1538,3 +1538,65 @@ test("CWL preference planner and prep builder ignore stale locks on prep-disable
   assert.equal(distribution.finalRosterIdByTag["#STALE1"], "top");
   assert.equal(distribution.finalRosterIdByTag["#STALE2"], "top");
 });
+
+test("CWL preference planner skips CWL-prep missing-reserve and clan-absent players without lock conflicts", () => {
+  const generator = loadGenerator();
+  const rosterData = {
+    rosterOrder: ["top", "low"],
+    rosters: [
+      {
+        id: "top",
+        trackingMode: "cwl",
+        cwlPreparation: makeCwlPrepConfig(5, 5),
+        main: [makeCwlPrepPlayer("#2PP001")],
+        subs: [],
+        missing: [],
+      },
+      {
+        id: "low",
+        trackingMode: "cwl",
+        cwlPreparation: {
+          ...makeCwlPrepConfig(5, 5, {
+            lockStateByTag: {
+              "#2PP002": "lockedOut",
+              "#2PP004": "lockedIn",
+            },
+          }),
+          clanAbsentTagSet: {
+            "#2PP004": true,
+            "#2PP005": true,
+          },
+        },
+        main: [makeCwlPrepPlayer("#2PP004")],
+        subs: [makeCwlPrepPlayer("#2PP005")],
+        missing: [makeCwlPrepPlayer("#2PP002"), makeCwlPrepPlayer("#2PP003")],
+      },
+    ],
+    cwlLeagueSignups: {
+      optionsByKey: {
+        top: { optionKey: "top", leagueKey: "champion-i", leagueName: "Champion I", targetRosterId: "top", rosterIds: ["top"] },
+      },
+      preferencesByTag: {
+        "#2PP002": { playerTag: "#2PP002", optionKey: "top", targetRosterId: "top", leagueKey: "champion-i", leagueName: "Champion I" },
+        "#2PP003": { playerTag: "#2PP003", optionKey: "top", targetRosterId: "top", leagueKey: "champion-i", leagueName: "Champion I" },
+        "#2PP004": { playerTag: "#2PP004", optionKey: "top", targetRosterId: "top", leagueKey: "champion-i", leagueName: "Champion I" },
+        "#2PP005": { playerTag: "#2PP005", optionKey: "top", targetRosterId: "top", leagueKey: "champion-i", leagueName: "Champion I" },
+      },
+    },
+  };
+
+  const plan = generator.planCwlLeaguePreferenceMoves({ rosterData });
+  assert.equal(plan.summary.validMoveCount, 0);
+  assert.equal(plan.summary.conflictCount, 0);
+  assert.equal(plan.summary.missingPlayerCount, 0);
+  assert.equal(plan.summary.skippedCount, 4);
+  const byTag = Object.fromEntries(plan.skipped.map((item) => [item.playerTag, item]));
+  assert.equal(byTag["#2PP002"].reason, "missing-reserve");
+  assert.equal(byTag["#2PP002"].reserveReason, "missing-section");
+  assert.equal(byTag["#2PP003"].reason, "missing-reserve");
+  assert.equal(byTag["#2PP003"].reserveReason, "missing-section");
+  assert.equal(byTag["#2PP004"].reason, "missing-reserve");
+  assert.equal(byTag["#2PP004"].reserveReason, "not-in-connected-clan");
+  assert.equal(byTag["#2PP005"].reason, "missing-reserve");
+  assert.equal(byTag["#2PP005"].reserveReason, "not-in-connected-clan");
+});

@@ -3475,7 +3475,7 @@ test("isolated refresh workers keep CWL prep placement ahead of live clan owners
   assert.equal(result.removedCrossOwned, 0);
   assert.deepEqual(playerTags(workingRosterData.rosters[0].main), ["#8CCVV"]);
   assert.deepEqual(playerTags(workingRosterData.rosters[0].subs), []);
-  assert.equal(workingRosterData.rosters[0].cwlPreparation.clanAbsentTagSet["#8CCVV"], true);
+  assert.equal(workingRosterData.rosters[0].cwlPreparation.clanAbsentTagSet["#8CCVV"], undefined);
 });
 
 test("CWL prep validation preserves handmade sections and reconciles assignment metadata", () => {
@@ -3695,8 +3695,8 @@ test("CWL prep sync keeps planned placement when the player is live in another c
   assert.deepEqual(playerTags(roster.main), []);
   assert.deepEqual(playerTags(roster.subs), ["#8CCVV"]);
   assert.deepEqual(playerTags(roster.missing), []);
-  assert.equal(roster.cwlPreparation.clanAbsentTagSet["#8CCVV"], true);
-  assert.equal(roster.cwlPreparation.assignedTagSet["#8CCVV"], undefined, "clan-absent records are reserve, not active assignments");
+  assert.equal(roster.cwlPreparation.clanAbsentTagSet["#8CCVV"], undefined, "player live in another connected clan is not absent");
+  assert.equal(roster.cwlPreparation.assignedTagSet["#8CCVV"], true, "active planned player live in another connected clan remains assigned");
   assert.equal(roster.subs[0].name, "Live Elsewhere");
   assert.equal(roster.subs[0].th, 16);
 });
@@ -3774,7 +3774,7 @@ test("CWL prep sync leaves the roster untouched when its clan membership snapsho
   assert.equal(JSON.stringify(data.rosters[0]), JSON.stringify(before));
 });
 
-test("CWL prep sync keeps and marks absent players when another connected clan membership read fails", () => {
+test("CWL prep sync does not newly mark active players absent when another connected clan membership read fails", () => {
   const backend = installMemoryFirebase(loadBackend());
   const data = backend.validateRosterData_(buildPrepOutRosterData());
   backend.fetchClanMembersSnapshot_ = (clanTag) => {
@@ -3790,11 +3790,246 @@ test("CWL prep sync keeps and marks absent players when another connected clan m
   const result = backend.syncClanRosterPoolCore_(data, "main");
   const roster = result.rosterData.rosters.find((entry) => entry.id === "main");
 
-  assert.equal(result.result.cwlPreparationClanAbsent, 1);
+  assert.equal(result.result.cwlPreparationClanAbsent, 0);
   assert.deepEqual(playerTags(roster.main), []);
   assert.deepEqual(playerTags(roster.subs), ["#8CCVV"]);
   assert.deepEqual(playerTags(roster.missing), []);
+  assert.equal(roster.cwlPreparation.clanAbsentTagSet["#8CCVV"], undefined);
+});
+
+test("CWL prep sync preserves previously absent markers when another connected clan membership read fails", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const source = buildPrepOutRosterData();
+  source.rosters[0].cwlPreparation.clanAbsentTagSet = { "#8CCVV": true };
+  source.rosters[0].cwlPreparation.clanAbsentUpdatedAt = "2026-05-24T00:00:00.000Z";
+  const data = backend.validateRosterData_(source);
+  backend.fetchClanMembersSnapshot_ = (clanTag) => {
+    if (clanTag === "#9PYLQG") throw new Error("temporary clan read failure");
+    return {
+      clanTag,
+      capturedAt: "2026-05-25T00:00:00.000Z",
+      members: [],
+      metricsMembers: [],
+    };
+  };
+
+  const result = backend.syncClanRosterPoolCore_(data, "main");
+  const roster = result.rosterData.rosters.find((entry) => entry.id === "main");
+
+  assert.equal(result.result.cwlPreparationClanAbsent, 1);
   assert.equal(roster.cwlPreparation.clanAbsentTagSet["#8CCVV"], true);
+});
+
+const buildCrossClanMissingReserveData = (order) => {
+  const mainRoster = {
+    id: "main",
+    title: "Main Clan",
+    connectedClanTag: "#2LUCULP",
+    trackingMode: "cwl",
+    main: [buildRosterPlayer({ tag: "#8CCVV", name: "Active Main", th: 17 })],
+    subs: [],
+    missing: [],
+    cwlPreparation: {
+      enabled: true,
+      rosterSize: 15,
+      lockStateByTag: {},
+      assignedTagSet: { "#8CCVV": true },
+      excludedTagSet: {},
+      clanAbsentTagSet: {},
+    },
+  };
+  const sideRoster = {
+    id: "side",
+    title: "Side Clan",
+    connectedClanTag: "#9PYLQG",
+    trackingMode: "cwl",
+    main: [],
+    subs: [],
+    missing: [
+      Object.assign(buildRosterPlayer({ tag: "#2UQ8U0UUR", name: "EmotionIce", th: 18 }), { notes: ["keep"] }),
+      buildRosterPlayer({ tag: "#9PLPU2CQL", name: "Gone Player", th: 17 }),
+    ],
+    cwlPreparation: {
+      enabled: true,
+      rosterSize: 5,
+      lockStateByTag: { "#2UQ8U0UUR": "lockedOut", "#9PLPU2CQL": "lockedOut" },
+      assignedTagSet: {},
+      excludedTagSet: {},
+      clanAbsentTagSet: { "#2UQ8U0UUR": true, "#9PLPU2CQL": true },
+      clanAbsentUpdatedAt: "2026-05-24T00:00:00.000Z",
+    },
+  };
+  const byId = { main: mainRoster, side: sideRoster };
+  return {
+    schemaVersion: 1,
+    pageTitle: "Test",
+    rosterOrder: order.slice(),
+    rosters: order.map((id) => byId[id]),
+    playerMetrics: { schemaVersion: 1, updatedAt: "", byTag: {} },
+  };
+};
+
+for (const order of [["main", "side"], ["side", "main"]]) {
+  test(`synchronous refresh-all recovers cross-clan missing-reserve players unlocked (${order.join(" -> ")})`, () => {
+    const backend = installMemoryFirebase(loadBackend());
+    const data = backend.validateRosterData_(buildCrossClanMissingReserveData(order));
+    backend.cocFetchAllByPathEntries_ = (entriesRaw) => {
+      const entries = Array.isArray(entriesRaw) ? entriesRaw : [];
+      const dataByKey = {};
+      const errorByKey = {};
+      for (const entry of entries) {
+        const decodedPath = decodeURIComponent(entry.path);
+        if (decodedPath === "/clans/#2LUCULP/members" || decodedPath === "/clans/2LUCULP/members") {
+          dataByKey[entry.key] = {
+            items: [
+              { tag: "#8CCVV", name: "Active Main", townHallLevel: 17 },
+              { tag: "#2UQ8U0UUR", name: "EmotionIce", townHallLevel: 19 },
+              { tag: "#2J9QPP0", name: "Brand New", townHallLevel: 16 },
+            ],
+          };
+        } else if (decodedPath === "/clans/#9PYLQG/members" || decodedPath === "/clans/9PYLQG/members") {
+          dataByKey[entry.key] = { items: [] };
+        } else if (entry.path.includes("/currentwar/leaguegroup") || entry.path.endsWith("/currentwar")) {
+          errorByKey[entry.key] = Object.assign(new Error("not in war"), { statusCode: 404 });
+        }
+      }
+      return { dataByKey, errorByKey, requestCount: entries.length, batchCount: entries.length ? 1 : 0 };
+    };
+
+    const runResult = backend.runRefreshAllRostersUnlockedCore_(data, {});
+    const mainRoster = runResult.rosterData.rosters.find((entry) => entry.id === "main");
+    const sideRoster = runResult.rosterData.rosters.find((entry) => entry.id === "side");
+
+    assert.equal(runResult.issueCount, 0, JSON.stringify(runResult.issues));
+    assert.deepEqual(playerTags(mainRoster.main), ["#8CCVV"]);
+    assert.deepEqual(playerTags(mainRoster.subs).sort(), ["#2J9QPP0", "#2UQ8U0UUR"].sort());
+    assert.deepEqual(playerTags(mainRoster.missing), []);
+    const restoredPlayer = mainRoster.subs.find((player) => player.tag === "#2UQ8U0UUR");
+    assert.deepEqual(Array.from(restoredPlayer.notes), ["keep"]);
+    assert.equal(restoredPlayer.th, 19);
+    assert.equal(mainRoster.cwlPreparation.lockStateByTag["#2UQ8U0UUR"], undefined, "returning family member must arrive unlocked");
+    assert.equal(mainRoster.cwlPreparation.assignedTagSet["#2UQ8U0UUR"], true);
+    assert.equal(mainRoster.cwlPreparation.clanAbsentTagSet["#2UQ8U0UUR"], undefined);
+    assert.equal(mainRoster.cwlPreparation.lockStateByTag["#2J9QPP0"], "lockedOut", "genuinely new joiner stays lockedOut");
+    assert.equal(mainRoster.cwlPreparation.assignedTagSet["#2J9QPP0"], true);
+
+    assert.deepEqual(playerTags(sideRoster.main), []);
+    assert.deepEqual(playerTags(sideRoster.subs), []);
+    assert.deepEqual(playerTags(sideRoster.missing), ["#9PLPU2CQL"]);
+    assert.equal(sideRoster.cwlPreparation.clanAbsentTagSet["#9PLPU2CQL"], true);
+    assert.equal(sideRoster.cwlPreparation.lockStateByTag["#9PLPU2CQL"], "lockedOut");
+    assert.equal(sideRoster.cwlPreparation.clanAbsentTagSet["#2UQ8U0UUR"], undefined);
+    assert.equal(sideRoster.cwlPreparation.lockStateByTag["#2UQ8U0UUR"], undefined);
+  });
+}
+
+test("isolated queue workers recover cross-clan missing-reserve players unlocked without duplicates", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const data = backend.validateRosterData_(buildCrossClanMissingReserveData(["side", "main"]));
+  const runId = "run-missing-handoff";
+  const sourceFingerprint = backend.buildActiveRosterSourceFingerprintValidated_(data);
+  const mainMembers = [
+    { tag: "#8CCVV", name: "Active Main", th: 17 },
+    { tag: "#2UQ8U0UUR", name: "EmotionIce", th: 19 },
+    { tag: "#2J9QPP0", name: "Brand New", th: 16 },
+  ];
+  const sourceOwnershipIndex = backend.buildAutoRefreshSourceOwnershipIndex_(data, {
+    "#2LUCULP": { clanTag: "#2LUCULP", members: mainMembers, metricsMembers: [] },
+    "#9PYLQG": { clanTag: "#9PYLQG", members: [], metricsMembers: [] },
+  });
+  backend.writeAutoRefreshRunSourceShards_(runId, data, sourceFingerprint, { rosterIds: ["side", "main"] }, sourceOwnershipIndex);
+  const sourceMeta = backend.readAutoRefreshRunShard_(runId, "source/meta");
+  const sourceOwnership = backend.readAutoRefreshRunShard_(runId, "source/ownership");
+
+  assert.equal(sourceOwnership.prepAssignedRosterIdByTag["#2UQ8U0UUR"], undefined, "missing-reserve players must not hold prep ownership");
+  assert.equal(sourceOwnership.prepAssignedRosterIdByTag["#8CCVV"], "main");
+
+  const sideSourceRoster = backend.readAutoRefreshRunShard_(runId, "source/rosters/side");
+  const sideOwnership = backend.buildAutoRefreshRosterOwnershipSnapshot_(
+    sourceMeta,
+    sideSourceRoster,
+    "side",
+    { clanTag: "#9PYLQG", members: [], metricsMembers: [] },
+    {},
+    sourceOwnership,
+  );
+  const sideWorking = backend.buildAutoRefreshRosterWorkingData_(sourceMeta, sideSourceRoster, {});
+  const sideResult = backend.applyRosterPoolSync_(
+    sideWorking,
+    sideWorking.rosters[0],
+    [],
+    "members",
+    sideOwnership,
+    "2026-05-25T00:00:00.000Z",
+  );
+  const sideFinal = backend.validateRosterData_(sideWorking).rosters[0];
+
+  const mainSourceRoster = backend.readAutoRefreshRunShard_(runId, "source/rosters/main");
+  const mainSeeds = backend.readAutoRefreshSourcePlayerSeedEntriesForTags_(runId, ["#8CCVV", "#2UQ8U0UUR", "#2J9QPP0"]);
+  const mainOwnership = backend.buildAutoRefreshRosterOwnershipSnapshot_(
+    sourceMeta,
+    mainSourceRoster,
+    "main",
+    { clanTag: "#2LUCULP", members: mainMembers, metricsMembers: [] },
+    mainSeeds,
+    sourceOwnership,
+  );
+  const mainWorking = backend.buildAutoRefreshRosterWorkingData_(sourceMeta, mainSourceRoster, {});
+  const mainResult = backend.applyRosterPoolSync_(
+    mainWorking,
+    mainWorking.rosters[0],
+    mainMembers,
+    "members",
+    mainOwnership,
+    "2026-05-25T00:00:00.000Z",
+  );
+  backend.lockNewCwlPreparationJoinersAsSubs_(mainWorking.rosters[0], mainResult.newJoinerTags);
+  backend.reconcileCwlPreparationAssignments_(mainWorking.rosters[0]);
+  const mainFinal = backend.validateRosterData_(mainWorking).rosters[0];
+
+  assert.equal(sideResult.removedCrossOwned, 1);
+  assert.deepEqual(playerTags(sideFinal.missing), ["#9PLPU2CQL"]);
+  assert.equal(sideFinal.cwlPreparation.clanAbsentTagSet["#9PLPU2CQL"], true);
+  assert.equal(sideFinal.cwlPreparation.clanAbsentTagSet["#2UQ8U0UUR"], undefined);
+
+  assert.deepEqual(Array.from(mainResult.newJoinerTags), ["#2J9QPP0"]);
+  assert.deepEqual(playerTags(mainFinal.main), ["#8CCVV"]);
+  assert.deepEqual(playerTags(mainFinal.subs).sort(), ["#2J9QPP0", "#2UQ8U0UUR"].sort());
+  assert.deepEqual(Array.from(mainFinal.subs.find((player) => player.tag === "#2UQ8U0UUR").notes), ["keep"]);
+  assert.equal(mainFinal.cwlPreparation.lockStateByTag["#2UQ8U0UUR"], undefined);
+  assert.equal(mainFinal.cwlPreparation.lockStateByTag["#2J9QPP0"], "lockedOut");
+  assert.equal(mainFinal.cwlPreparation.assignedTagSet["#2UQ8U0UUR"], true);
+
+  const combinedTags = playerTags(mainFinal.main)
+    .concat(playerTags(mainFinal.subs), playerTags(mainFinal.missing), playerTags(sideFinal.main), playerTags(sideFinal.subs), playerTags(sideFinal.missing));
+  assert.equal(new Set(combinedTags).size, combinedTags.length);
+  assert.deepEqual(combinedTags.sort(), ["#2J9QPP0", "#2UQ8U0UUR", "#8CCVV", "#9PLPU2CQL"]);
+});
+
+test("standalone single-roster sync retains a cross-owned missing-reserve player until the live clan claims them", () => {
+  const backend = installMemoryFirebase(loadBackend());
+  const data = backend.validateRosterData_(buildCrossClanMissingReserveData(["side", "main"]));
+  backend.fetchClanMembersSnapshot_ = (clanTag) => ({
+    clanTag,
+    capturedAt: "2026-05-25T00:00:00.000Z",
+    members: clanTag === "#2LUCULP"
+      ? [
+        { tag: "#8CCVV", name: "Active Main", th: 17 },
+        { tag: "#2UQ8U0UUR", name: "EmotionIce", th: 19 },
+      ]
+      : [],
+    metricsMembers: [],
+  });
+
+  const result = backend.syncClanRosterPoolCore_(data, "side");
+  const sideRoster = result.rosterData.rosters.find((entry) => entry.id === "side");
+  const mainRoster = result.rosterData.rosters.find((entry) => entry.id === "main");
+
+  assert.equal(result.result.removedCrossOwned, 0);
+  assert.deepEqual(playerTags(sideRoster.missing).sort(), ["#2UQ8U0UUR", "#9PLPU2CQL"].sort());
+  assert.equal(sideRoster.cwlPreparation.clanAbsentTagSet["#2UQ8U0UUR"], undefined);
+  assert.equal(sideRoster.cwlPreparation.clanAbsentTagSet["#9PLPU2CQL"], true);
+  assert.deepEqual(playerTags(mainRoster.subs), []);
 });
 
 test("regular-war pool sync still moves absent players to missing without CWL prep markers", () => {

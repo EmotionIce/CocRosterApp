@@ -65,7 +65,9 @@ function buildRosterPlayerSeedByTag_(rosterData) {
 	return out;
 }
 
-// Build CWL preparation assignment owner map from the planned roster sections.
+// Build CWL preparation assignment owner map from active planned roster sections.
+// Archived missing-reserve players do not hold ownership so whichever connected
+// clan they are live in can claim them back automatically.
 function buildCwlPreparationAssignedRosterIdByTag_(rosterData) {
 	const rosters = rosterData && Array.isArray(rosterData.rosters) ? rosterData.rosters : [];
 	const out = {};
@@ -73,9 +75,9 @@ function buildCwlPreparationAssignedRosterIdByTag_(rosterData) {
 		const roster = rosters[i] && typeof rosters[i] === "object" ? rosters[i] : {};
 		const rosterId = String(roster.id || "").trim();
 		if (!rosterId || getRosterTrackingMode_(roster) !== "cwl" || !isCwlPreparationActive_(roster)) continue;
-		const poolEntries = collectRosterPoolPlayersWithSection_(roster);
-		for (let j = 0; j < poolEntries.length; j++) {
-			const tag = normalizeTag_(poolEntries[j] && poolEntries[j].tag);
+		const usablePlayers = collectRosterUsablePlayers_(roster);
+		for (let j = 0; j < usablePlayers.length; j++) {
+			const tag = normalizeTag_(usablePlayers[j] && usablePlayers[j].tag);
 			if (!tag || out[tag]) continue;
 			out[tag] = rosterId;
 		}
@@ -133,17 +135,74 @@ function getActiveCwlPreparationExcludedTagSet_(rosterRaw) {
 	return prep && prep.excludedTagSet && typeof prep.excludedTagSet === "object" ? prep.excludedTagSet : {};
 }
 
-// Update CWL preparation markers for players absent from the connected clan.
-function updateCwlPreparationClanAbsentTagSet_(rosterRaw, liveTagSetRaw, nowIsoRaw) {
+// Build the set of players observed live in any connected clan.
+function buildLiveConnectedClanTagSet_(sourceByTagRaw, ownershipSnapshotRaw) {
+	const out = {};
+	const sourceByTag = sourceByTagRaw && typeof sourceByTagRaw === "object" ? sourceByTagRaw : {};
+	const sourceTags = Object.keys(sourceByTag);
+	for (let i = 0; i < sourceTags.length; i++) {
+		const tag = normalizeTag_(sourceTags[i]);
+		if (tag) out[tag] = true;
+	}
+	const snapshot = ownershipSnapshotRaw && typeof ownershipSnapshotRaw === "object" ? ownershipSnapshotRaw : {};
+	const liveOwnerRosterIdByTag = snapshot.liveOwnerRosterIdByTag && typeof snapshot.liveOwnerRosterIdByTag === "object"
+		? snapshot.liveOwnerRosterIdByTag
+		: {};
+	const liveOwnerTags = Object.keys(liveOwnerRosterIdByTag);
+	for (let i = 0; i < liveOwnerTags.length; i++) {
+		const tag = normalizeTag_(liveOwnerTags[i]);
+		const owner = String(liveOwnerRosterIdByTag[liveOwnerTags[i]] || "").trim();
+		if (tag && owner) out[tag] = true;
+	}
+	const liveMemberByTag = snapshot.liveMemberByTag && typeof snapshot.liveMemberByTag === "object"
+		? snapshot.liveMemberByTag
+		: {};
+	const liveMemberTags = Object.keys(liveMemberByTag);
+	for (let i = 0; i < liveMemberTags.length; i++) {
+		const tag = normalizeTag_(liveMemberTags[i]);
+		if (tag) out[tag] = true;
+	}
+	return out;
+}
+
+// Return whether another connected clan's membership snapshot failed during this run.
+function hasIncompleteOtherConnectedClanRead_(rosterRaw, ownershipSnapshotRaw) {
+	const ownClanTag = normalizeTag_(rosterRaw && rosterRaw.connectedClanTag);
+	const snapshot = ownershipSnapshotRaw && typeof ownershipSnapshotRaw === "object" ? ownershipSnapshotRaw : {};
+	const errorMaps = [
+		snapshot.poolSyncErrorByTag && typeof snapshot.poolSyncErrorByTag === "object" ? snapshot.poolSyncErrorByTag : {},
+		snapshot.liveOwnershipErrorByClanTag && typeof snapshot.liveOwnershipErrorByClanTag === "object"
+			? snapshot.liveOwnershipErrorByClanTag
+			: {},
+	];
+	for (let i = 0; i < errorMaps.length; i++) {
+		const clanTags = Object.keys(errorMaps[i]);
+		for (let j = 0; j < clanTags.length; j++) {
+			const clanTag = normalizeTag_(clanTags[j]);
+			if (clanTag && clanTag !== ownClanTag) return true;
+		}
+	}
+	return false;
+}
+
+// Update CWL preparation markers for players absent from all connected clans.
+function updateCwlPreparationClanAbsentTagSet_(rosterRaw, liveTagSetRaw, nowIsoRaw, optionsRaw) {
 	const roster = rosterRaw && typeof rosterRaw === "object" ? rosterRaw : null;
 	if (!roster || getRosterTrackingMode_(roster) !== "cwl" || !isCwlPreparationActive_(roster)) return 0;
 	const liveTagSet = liveTagSetRaw && typeof liveTagSetRaw === "object" ? liveTagSetRaw : {};
+	const options = optionsRaw && typeof optionsRaw === "object" ? optionsRaw : {};
+	const incompleteOtherClanRead = options.incompleteOtherClanRead === true;
 	const prep = getRosterCwlPreparation_(roster);
+	const previousClanAbsentTagSet = prep && prep.clanAbsentTagSet && typeof prep.clanAbsentTagSet === "object"
+		? prep.clanAbsentTagSet
+		: {};
 	const poolEntries = collectRosterPoolPlayersWithSection_(roster);
 	const clanAbsentTagSet = {};
 	for (let i = 0; i < poolEntries.length; i++) {
-		const tag = normalizeTag_(poolEntries[i] && poolEntries[i].tag);
+		const entry = poolEntries[i];
+		const tag = normalizeTag_(entry && entry.tag);
 		if (!tag || liveTagSet[tag]) continue;
+		if (incompleteOtherClanRead && !previousClanAbsentTagSet[tag] && entry.sourceSection !== "missing") continue;
 		clanAbsentTagSet[tag] = true;
 	}
 	prep.clanAbsentTagSet = clanAbsentTagSet;
@@ -1037,13 +1096,6 @@ function applyRosterPoolSync_(rosterData, roster, sourceMembers, sourceUsed, own
 			continue;
 		}
 
-		if (cwlPreparationActive) {
-			setMembershipTemporaryMissing(tag);
-			retainedMissing++;
-			nextMissing.push(player);
-			continue;
-		}
-
 		const owner = String(ownerRosterIdByTag[tag] || "").trim();
 		if (owner && owner !== rosterId) {
 			if (isCrossRosterHandoffPending_(rosterData, owner, tag, ownershipSnapshot)) {
@@ -1055,6 +1107,13 @@ function applyRosterPoolSync_(rosterData, roster, sourceMembers, sourceUsed, own
 			removed++;
 			removedCrossOwned++;
 			markCrossRosterTrackingHandoff_(roster, tag, nowText);
+			continue;
+		}
+
+		if (cwlPreparationActive) {
+			setMembershipTemporaryMissing(tag);
+			retainedMissing++;
+			nextMissing.push(player);
 			continue;
 		}
 
@@ -1091,11 +1150,13 @@ function applyRosterPoolSync_(rosterData, roster, sourceMembers, sourceUsed, own
 
 	let added = 0;
 	const addedTags = [];
+	const newJoinerTags = [];
 	for (let i = 0; i < ownedSourceTags.length; i++) {
 		const tag = ownedSourceTags[i];
 		if (!tag || presentSet[tag] || cwlPreparationExcludedTagSet[tag]) continue;
 		const source = sourceByTag[tag] || liveMemberByTag[tag];
 		const seed = displacedSeedByTag[tag] || trackedPlayerByTag[tag] || seedPlayerByTag[tag];
+		if (!seed) newJoinerTags.push(tag);
 		const player = createRosterPlayerFromSeed_(tag, seed, source);
 		subs.push(player);
 		presentSet[tag] = true;
@@ -1108,7 +1169,13 @@ function applyRosterPoolSync_(rosterData, roster, sourceMembers, sourceUsed, own
 	roster.main = main;
 	roster.subs = subs;
 	roster.missing = missing;
-	cwlPreparationClanAbsent = cwlPreparationActive ? updateCwlPreparationClanAbsentTagSet_(roster, sourceByTag, nowText) : 0;
+	const liveConnectedTagSet = cwlPreparationActive ? buildLiveConnectedClanTagSet_(sourceByTag, ownershipSnapshot) : null;
+	const incompleteOtherClanRead = cwlPreparationActive ? hasIncompleteOtherConnectedClanRead_(roster, ownershipSnapshot) : false;
+	cwlPreparationClanAbsent = cwlPreparationActive
+		? updateCwlPreparationClanAbsentTagSet_(roster, liveConnectedTagSet, nowText, {
+			incompleteOtherClanRead: incompleteOtherClanRead,
+		})
+		: 0;
 	roster.warPerformance = warPerformance;
 	const dedupeResult = dedupeRosterSectionsByTag_(roster);
 	if (dedupeResult.changed) {
@@ -1135,6 +1202,7 @@ function applyRosterPoolSync_(rosterData, roster, sourceMembers, sourceUsed, own
 		restored: restored,
 		retainedMissing: retainedMissing,
 		addedTags: addedTags,
+		newJoinerTags: newJoinerTags,
 		sourceUsed: sourceUsed,
 	};
 }
@@ -1885,7 +1953,10 @@ function syncClanRosterPoolCore_(rosterData, rosterId, optionsRaw) {
 		updateCwlRosterMembership_(ctx.roster, "clanMembers", sanitizeCwlMemberSnapshot_({ observedAt: nowIso, players: source.members }));
 	}
 	if (ctx.trackingMode === "cwl" && isCwlPreparationActive_(ctx.roster)) {
-		const lockedOutNewJoiners = result && typeof result === "object" ? lockNewCwlPreparationJoinersAsSubs_(ctx.roster, result.addedTags) : 0;
+		const tagsToLockAsNewJoiners = result && typeof result === "object"
+			? (Array.isArray(result.newJoinerTags) ? result.newJoinerTags : result.addedTags)
+			: [];
+		const lockedOutNewJoiners = lockNewCwlPreparationJoinersAsSubs_(ctx.roster, tagsToLockAsNewJoiners);
 		const prepSummary = reconcileCwlPreparationAssignments_(ctx.roster);
 		if (result && typeof result === "object") {
 			result.cwlPreparation = prepSummary;

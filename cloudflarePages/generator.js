@@ -1435,6 +1435,36 @@
         continue;
       }
 
+      const locationPrep = isObj(location.roster && location.roster.cwlPreparation)
+        ? location.roster.cwlPreparation
+        : null;
+      const locationPrepActive = !!(
+        location.roster &&
+        location.roster.trackingMode !== "regularWar" &&
+        locationPrep &&
+        locationPrep.enabled === true
+      );
+      if (locationPrepActive) {
+        const rawClanAbsentTagSet = isObj(locationPrep.clanAbsentTagSet) ? locationPrep.clanAbsentTagSet : {};
+        let isClanAbsent = false;
+        const absentKeys = Object.keys(rawClanAbsentTagSet);
+        for (let i = 0; i < absentKeys.length; i++) {
+          if (normalizeTag(absentKeys[i]) === playerTag && rawClanAbsentTagSet[absentKeys[i]]) {
+            isClanAbsent = true;
+            break;
+          }
+        }
+        if (location.role === "missing" || isClanAbsent) {
+          plan.skipped.push(Object.assign({}, base, {
+            reason: "missing-reserve",
+            reserveReason: location.role === "missing" ? "missing-section" : "not-in-connected-clan",
+            sourceRosterId: location.rosterId,
+            targetRosterIds,
+          }));
+          continue;
+        }
+      }
+
       if (targetRosterIds.indexOf(location.rosterId) >= 0) {
         plan.alreadyCorrect.push(Object.assign({}, base, {
           rosterId: location.rosterId,
